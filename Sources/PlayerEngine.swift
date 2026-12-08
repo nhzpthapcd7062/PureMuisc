@@ -1,0 +1,590 @@
+import AVFoundation
+import Combine
+import Foundation
+import MediaPlayer
+
+@MainActor
+final class PlayerEngine: ObservableObject {
+  static let shared = PlayerEngine()
+
+  @Published var user: UserProfile?
+  @Published var favoriteSongs: [Song] = []
+  @Published var searchResults: [Song] = []
+  @Published var likedIds: Set<Int> = []
+
+  @Published var queue: [Song] = []
+  @Published var currentIndex: Int = -1
+  @Published var currentSong: Song?
+  @Published var isPlaying: Bool = false
+  @Published var isLoadingSong: Bool = false
+  @Published var currentTime: Double = 0
+  @Published var duration: Double = 0
+  @Published var volume: Float = 0.8 {
+    didSet {
+      if volume > 0 {
+        lastNonZeroVolume = volume
+      }
+      player.volume = volume
+      UserDefaults.standard.set(volume, forKey: "puremusic.volume")
+    }
+  }
+  @Published var playMode: PlayMode = .sequence {
+    didSet {
+      UserDefaults.standard.set(playMode.rawValue, forKey: "puremusic.playMode")
+    }
+  }
+  @Published var quality: AudioQuality = .higher {
+    didSet {
+      UserDefaults.standard.set(quality.rawValue, forKey: "puremusic.quality")
+    }
+  }
+  @Published var actualQuality: AudioQuality? = nil
+  @Published var statusMessage: String = ""
+  @Published var lyrics: [LyricLine] = []
+  @Published var currentLyricIndex: Int = -1
+  @Published var isLoadingLyrics: Bool = false
+
+  var onStateChanged: (() -> Void)?
+  var onLyricChanged: (() -> Void)?
+  var onLyricProgress: ((Double) -> Void)?
+
+  var currentLyricText: String {
+    if currentLyricIndex >= 0, currentLyricIndex < lyrics.count {
+      let text = lyrics[currentLyricIndex].text.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !text.isEmpty { return text }
+    }
+    if let song = currentSong {
+      return "\(song.name) - \(song.artist)"
+    }
+    return ""
+  }
+
+  var currentLyricProgress: Double {
+    guard currentLyricIndex >= 0, currentLyricIndex < lyrics.count else { return 0 }
+    let start = lyrics[currentLyricIndex].time
+    let nextTime = (currentLyricIndex + 1 < lyrics.count)
+      ? lyrics[currentLyricIndex + 1].time
+      : max(duration, start + 4)
+    let span = max(0.8, nextTime - start)
+    return min(max((currentTime - start) / span, 0), 1)
+  }
+
+  private let player = AVPlayer()
+  private var timeObserver: Any?
+  private var endObserver: NSObjectProtocol?
+  private var itemStatusObserver: NSKeyValueObservation?
+  private var playTask: Task<Void, Never>?
+  private var lyricTask: Task<Void, Never>?
+  private var artworkTask: Task<Void, Never>?
+  private var pendingResumeTime: Double? = nil
+  private var lastSavedSec: Int = -1
+  private var consecutiveFailures: Int = 0
+  private var hasRetriedExpiredURL: Bool = false
+  private var lastNonZeroVolume: Float = 0.8
+
+  private init() {
+    let defaults = UserDefaults.standard
+    if defaults.object(forKey: "puremusic.volume") != nil {
+      self.volume = defaults.float(forKey: "puremusic.volume")
+      if self.volume > 0 {
+        self.lastNonZeroVolume = self.volume
+      }
+    }
+    if let savedMode = defaults.string(forKey: "puremusic.playMode"),
+       let parsedMode = PlayMode(rawValue: savedMode) {
+      self.playMode = parsedMode
+    }
+    if let savedQuality = defaults.string(forKey: "puremusic.quality") {
+      self.quality = AudioQuality(rawValue: savedQuality) ?? .lossless
+    }
+    player.volume = volume
+    restoreSavedPlayback()
+    setupRemoteCommands()
+    setupTimeObserver()
+  }
+
+  func savePlaybackState() {
+    let defaults = UserDefaults.standard
+    if let song = currentSong, let encoded = try? JSONEncoder().encode(song) {
+      defaults.set(encoded, forKey: "puremusic.lastSong")
+      defaults.set(currentTime, forKey: "puremusic.lastTime")
+    }
+  }
+
+  private func restoreSavedPlayback() {
+    let defaults = UserDefaults.standard
+    guard let data = defaults.data(forKey: "puremusic.lastSong"),
+          let song = try? JSONDecoder().decode(Song.self, from: data) else {
+      return
+    }
+    let savedTime = defaults.double(forKey: "puremusic.lastTime")
+    currentSong = song
+    duration = song.durationSec
+    currentTime = savedTime.isFinite && savedTime > 0 ? min(savedTime, song.durationSec) : 0
+    pendingResumeTime = currentTime > 0 ? currentTime : nil
+    lyricTask = Task { [weak self] in
+      guard let self else { return }
+      let fetched = (try? await NeteaseAPI.shared.fetchLyrics(songId: song.id)) ?? []
+      guard !Task.isCancelled else { return }
+      self.lyrics = fetched
+      self.syncLyricIndex(for: self.currentTime)
+      self.onLyricChanged?()
+    }
+  }
+
+  func bootstrapAccount() {
+    guard !NeteaseAPI.shared.rawCookie.isEmpty else { return }
+    Task {
+      await refreshAccountAndFavorites()
+    }
+  }
+
+  func loginWithCookie(_ cookie: String) async -> Bool {
+    NeteaseAPI.shared.rawCookie = cookie
+    let ok = await refreshAccountAndFavorites()
+    if !ok {
+      statusMessage = "Cookie 无效或已过期"
+    }
+    return ok
+  }
+
+  func logout() {
+    NeteaseAPI.shared.rawCookie = ""
+    user = nil
+    favoriteSongs = []
+    likedIds = []
+    statusMessage = "已退出登录"
+    onStateChanged?()
+  }
+
+  @discardableResult
+  func refreshAccountAndFavorites() async -> Bool {
+    do {
+      guard let profile = try await NeteaseAPI.shared.fetchAccount() else {
+        user = nil
+        return false
+      }
+      user = profile
+      let ids = try await NeteaseAPI.shared.fetchLikedIds(uid: profile.uid)
+      likedIds = Set(ids)
+      let firstBatch = Array(ids.prefix(200))
+      let initialSongs = try await NeteaseAPI.shared.fetchSongDetails(ids: firstBatch)
+      favoriteSongs = initialSongs
+      if queue.isEmpty && !initialSongs.isEmpty {
+        queue = initialSongs
+      }
+      statusMessage = ""
+      onStateChanged?()
+      if ids.count > 200 {
+        let restIds = Array(ids.dropFirst(200))
+        Task { [weak self] in
+          guard let rest = try? await NeteaseAPI.shared.fetchSongDetails(ids: restIds), !rest.isEmpty else { return }
+          guard let self, self.user?.uid == profile.uid else { return }
+          let existing = Set(self.favoriteSongs.map(\.id))
+          let unique = rest.filter { !existing.contains($0.id) }
+          self.favoriteSongs.append(contentsOf: unique)
+        }
+      }
+      return true
+    } catch {
+      statusMessage = "账号加载失败: \(error.localizedDescription)"
+      return false
+    }
+  }
+
+  func search(_ keyword: String) async {
+    let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    do {
+      searchResults = try await NeteaseAPI.shared.searchSongs(keyword: trimmed)
+      statusMessage = searchResults.isEmpty ? "没有找到相关歌曲" : ""
+    } catch {
+      statusMessage = "搜索失败: \(error.localizedDescription)"
+    }
+  }
+
+  func play(song: Song, in list: [Song]? = nil, startAt: Double? = nil, isAutoSkip: Bool = false) {
+    if !isAutoSkip {
+      consecutiveFailures = 0
+    }
+    if let list, !list.isEmpty {
+      queue = list
+    } else if !queue.contains(where: { $0.id == song.id }) {
+      queue.insert(song, at: 0)
+    }
+    if let idx = queue.firstIndex(where: { $0.id == song.id }) {
+      currentIndex = idx
+    }
+    currentSong = song
+    duration = song.durationSec
+    currentTime = startAt ?? 0
+    pendingResumeTime = nil
+    lastSavedSec = -1
+    isLoadingSong = true
+    savePlaybackState()
+    statusMessage = ""
+    lyrics = []
+    currentLyricIndex = -1
+    isLoadingLyrics = true
+    hasRetriedExpiredURL = false
+    onStateChanged?()
+
+    lyricTask?.cancel()
+    lyricTask = Task { [weak self] in
+      guard let self else { return }
+      let fetched = (try? await NeteaseAPI.shared.fetchLyrics(songId: song.id)) ?? []
+      guard !Task.isCancelled else { return }
+      self.lyrics = fetched
+      self.isLoadingLyrics = false
+      self.syncLyricIndex(for: self.currentTime)
+      self.onLyricChanged?()
+    }
+
+    playTask?.cancel()
+    playTask = Task { [weak self] in
+      guard let self else { return }
+      do {
+        guard let resolved = try await NeteaseAPI.shared.fetchSongURL(id: song.id, level: self.quality.rawValue) else {
+          if !Task.isCancelled {
+            self.handleUnavailableTrack(song)
+          }
+          return
+        }
+        guard !Task.isCancelled else { return }
+        self.consecutiveFailures = 0
+        self.actualQuality = resolved.actualQuality ?? self.quality
+
+        let item = self.attachPlayerItem(url: resolved.url, song: song)
+        player.replaceCurrentItem(with: item)
+        player.volume = volume
+        if let startAt, startAt > 1 {
+          await player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
+        }
+        player.play()
+        isPlaying = true
+        isLoadingSong = false
+        updateNowPlaying()
+        onStateChanged?()
+      } catch {
+        if !Task.isCancelled {
+          isLoadingSong = false
+          isPlaying = false
+          statusMessage = "播放失败: \(error.localizedDescription)"
+          onStateChanged?()
+        }
+      }
+    }
+  }
+
+  func togglePlay() {
+    if let song = currentSong, player.currentItem == nil {
+      play(song: song, startAt: pendingResumeTime ?? currentTime)
+      return
+    }
+    if currentSong == nil {
+      if let first = queue.first ?? favoriteSongs.first {
+        play(song: first, in: queue.isEmpty ? favoriteSongs : nil)
+      }
+      return
+    }
+    if isPlaying {
+      player.pause()
+      isPlaying = false
+      savePlaybackState()
+    } else {
+      player.play()
+      isPlaying = true
+    }
+    updateNowPlaying()
+    onStateChanged?()
+  }
+
+  func toggleMute() {
+    if volume > 0 {
+      lastNonZeroVolume = volume
+      volume = 0
+    } else {
+      volume = lastNonZeroVolume > 0 ? lastNonZeroVolume : 0.8
+    }
+  }
+
+  func next(isAutoSkip: Bool = false) {
+    guard !queue.isEmpty else { return }
+    let nextIdx: Int
+    switch playMode {
+    case .shuffle:
+      nextIdx = queue.count > 1 ? Int.random(in: 0..<queue.count) : 0
+    case .sequence, .loopOne:
+      nextIdx = (currentIndex + 1) % queue.count
+    }
+    play(song: queue[nextIdx], isAutoSkip: isAutoSkip)
+  }
+
+  private func handleUnavailableTrack(_ song: Song) {
+    isLoadingSong = false
+    isPlaying = false
+    consecutiveFailures += 1
+    let maxSkips = min(5, max(1, queue.count - 1))
+    guard queue.count > 1, consecutiveFailures <= maxSkips else {
+      statusMessage = "暂无可播放音源：\(song.name)（已停止自动跳过）"
+      onStateChanged?()
+      return
+    }
+    statusMessage = "暂无可播放音源，已跳过：\(song.name)"
+    onStateChanged?()
+    playTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 300_000_000)
+      guard !Task.isCancelled else { return }
+      self?.next(isAutoSkip: true)
+    }
+  }
+
+  func prev() {
+    guard !queue.isEmpty else { return }
+    let prevIdx = currentIndex <= 0 ? queue.count - 1 : currentIndex - 1
+    play(song: queue[prevIdx])
+  }
+
+  private func handleTrackEnded() {
+    if playMode == .loopOne, currentSong != nil {
+      seek(to: 0)
+      player.play()
+      isPlaying = true
+      updateNowPlaying()
+      return
+    }
+    next()
+  }
+
+  func setQuality(_ newQuality: AudioQuality) {
+    guard quality != newQuality else { return }
+    quality = newQuality
+    guard let song = currentSong else { return }
+    let resumeTime = currentTime
+    let shouldPlay = isPlaying
+    playTask?.cancel()
+    isLoadingSong = true
+    playTask = Task { [weak self] in
+      guard let self else { return }
+      do {
+        guard let resolved = try await NeteaseAPI.shared.fetchSongURL(id: song.id, level: newQuality.rawValue) else {
+          if !Task.isCancelled {
+            isLoadingSong = false
+            statusMessage = "切换音质失败，当前歌曲暂不支持 \(newQuality.label)"
+          }
+          return
+        }
+        guard !Task.isCancelled else { return }
+        self.actualQuality = resolved.actualQuality ?? newQuality
+        let item = self.attachPlayerItem(url: resolved.url, song: song)
+        player.replaceCurrentItem(with: item)
+        player.volume = volume
+        if resumeTime > 1 {
+          await player.seek(to: CMTime(seconds: resumeTime, preferredTimescale: 600))
+        }
+        if shouldPlay { player.play() }
+        isPlaying = shouldPlay
+        isLoadingSong = false
+        updateNowPlaying()
+        onStateChanged?()
+      } catch {
+        if !Task.isCancelled {
+          isLoadingSong = false
+          statusMessage = "切换音质失败: \(error.localizedDescription)"
+        }
+      }
+    }
+  }
+
+  func seek(to seconds: Double) {
+    guard seconds.isFinite && seconds >= 0 else { return }
+    let target = CMTime(seconds: seconds, preferredTimescale: 600)
+    if player.currentItem != nil {
+      player.seek(to: target)
+    } else {
+      pendingResumeTime = seconds
+    }
+    currentTime = seconds
+    syncLyricIndex(for: seconds)
+    onLyricProgress?(currentLyricProgress)
+    savePlaybackState()
+    updateNowPlaying()
+  }
+
+  func removeFromQueue(song: Song) {
+    guard let idx = queue.firstIndex(where: { $0.id == song.id }) else { return }
+    queue.remove(at: idx)
+    if idx < currentIndex {
+      currentIndex -= 1
+    } else if idx == currentIndex {
+      currentIndex = min(currentIndex, queue.count - 1)
+    }
+  }
+
+  func isLiked(_ songId: Int) -> Bool {
+    likedIds.contains(songId)
+  }
+
+  func toggleLike(_ song: Song) {
+    guard user != nil else {
+      statusMessage = "请先通过 Cookie 登录网易云账号"
+      return
+    }
+    let nextState = !likedIds.contains(song.id)
+    if nextState {
+      likedIds.insert(song.id)
+      if !favoriteSongs.contains(where: { $0.id == song.id }) {
+        favoriteSongs.insert(song, at: 0)
+      }
+    } else {
+      likedIds.remove(song.id)
+      favoriteSongs.removeAll { $0.id == song.id }
+    }
+    onStateChanged?()
+
+    Task {
+      let ok = (try? await NeteaseAPI.shared.likeSong(id: song.id, like: nextState)) ?? false
+      if !ok {
+        // 失败回滚
+        if nextState {
+          likedIds.remove(song.id)
+          favoriteSongs.removeAll { $0.id == song.id }
+        } else {
+          likedIds.insert(song.id)
+        }
+        onStateChanged?()
+      }
+    }
+  }
+
+  func toggleLikeCurrent() {
+    guard let song = currentSong else { return }
+    toggleLike(song)
+  }
+
+  private func setupTimeObserver() {
+    let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+    timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+      Task { @MainActor in
+        guard let self else { return }
+        let sec = time.seconds
+        if sec.isFinite && sec >= 0 {
+          self.currentTime = sec
+          self.syncLyricIndex(for: sec)
+          if self.isPlaying {
+            self.onLyricProgress?(self.currentLyricProgress)
+          }
+          let bucket = Int(sec) / 3
+          if bucket != self.lastSavedSec {
+            self.lastSavedSec = bucket
+            self.savePlaybackState()
+          }
+        }
+        if let dur = self.player.currentItem?.duration.seconds, dur.isFinite && dur > 0 {
+          self.duration = dur
+        }
+      }
+    }
+  }
+
+  private func syncLyricIndex(for time: Double) {
+    guard !lyrics.isEmpty else {
+      if currentLyricIndex != -1 {
+        currentLyricIndex = -1
+        onLyricChanged?()
+      }
+      return
+    }
+    var idx = -1
+    for i in 0..<lyrics.count {
+      if lyrics[i].time <= time + 0.15 {
+        idx = i
+      } else {
+        break
+      }
+    }
+    if idx != currentLyricIndex {
+      currentLyricIndex = idx
+      onLyricChanged?()
+    }
+  }
+
+  private func setupRemoteCommands() {
+    let center = MPRemoteCommandCenter.shared()
+    center.playCommand.addTarget { [weak self] _ in
+      Task { @MainActor in
+        if self?.isPlaying == false { self?.togglePlay() }
+      }
+      return .success
+    }
+    center.pauseCommand.addTarget { [weak self] _ in
+      Task { @MainActor in
+        if self?.isPlaying == true { self?.togglePlay() }
+      }
+      return .success
+    }
+    center.togglePlayPauseCommand.addTarget { [weak self] _ in
+      Task { @MainActor in self?.togglePlay() }
+      return .success
+    }
+    center.nextTrackCommand.addTarget { [weak self] _ in
+      Task { @MainActor in self?.next() }
+      return .success
+    }
+    center.previousTrackCommand.addTarget { [weak self] _ in
+      Task { @MainActor in self?.prev() }
+      return .success
+    }
+  }
+
+  private func attachPlayerItem(url: URL, song: Song) -> AVPlayerItem {
+    if let endObserver {
+      NotificationCenter.default.removeObserver(endObserver)
+    }
+    itemStatusObserver?.invalidate()
+    let item = AVPlayerItem(url: url)
+    item.preferredForwardBufferDuration = 5.0
+    endObserver = NotificationCenter.default.addObserver(
+      forName: .AVPlayerItemDidPlayToEndTime,
+      object: item,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor in self?.handleTrackEnded() }
+    }
+    itemStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+      guard observed.status == .failed else { return }
+      Task { @MainActor in
+        guard let self, self.currentSong?.id == song.id, !self.hasRetriedExpiredURL else { return }
+        self.hasRetriedExpiredURL = true
+        self.play(song: song, startAt: self.currentTime)
+      }
+    }
+    return item
+  }
+
+  private func updateNowPlaying() {
+    guard let song = currentSong else { return }
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: song.name,
+      MPMediaItemPropertyArtist: song.artist,
+      MPMediaItemPropertyAlbumTitle: song.album,
+      MPMediaItemPropertyPlaybackDuration: duration,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
+      MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
+    ]
+    if let coverURL = song.coverThumbURL, let cached = ImageCache.shared.image(for: coverURL) {
+      info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
+    }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    if let coverURL = song.coverThumbURL, ImageCache.shared.image(for: coverURL) == nil {
+      artworkTask?.cancel()
+      artworkTask = Task { [weak self] in
+        guard let img = await ImageCache.shared.load(url: coverURL), !Task.isCancelled else { return }
+        guard let self, self.currentSong?.id == song.id else { return }
+        var current = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? info
+        current[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = current
+      }
+    }
+  }
+}
