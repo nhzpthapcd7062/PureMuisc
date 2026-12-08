@@ -1,0 +1,276 @@
+import AppKit
+import Darwin
+import SwiftUI
+
+@MainActor
+final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  private let ipcClient = IPCSocketClient()
+  private var store: PlayerStore!
+  private var mainWindow: NSWindow?
+  private var exitTimer: DispatchWorkItem?
+  private let backgroundExitDelay: TimeInterval = 10.0
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    UserDefaults.standard.set(false, forKey: "NSAutoFillHeuristicControllerEnabled")
+    UserDefaults.standard.set(false, forKey: "NSAutomaticTextCompletionEnabled")
+    NSApp.setActivationPolicy(.regular)
+    IconFontRegistry.registerBundledFonts()
+    if let appIcon = Bundle.main.image(forResource: NSImage.Name("AppIcon")) {
+      NSApp.applicationIconImage = appIcon
+    }
+    setupMainMenu()
+
+    store = PlayerStore(ipc: ipcClient)
+    ipcClient.onEvent = { [weak self] event in
+      self?.handleEvent(event)
+    }
+    ipcClient.onDisconnected = {
+      NSApp.terminate(nil)
+    }
+
+    var connected = false
+    for _ in 0..<15 {
+      if ipcClient.connect() {
+        connected = true
+        break
+      }
+      usleep(50_000)
+    }
+    guard connected else {
+      NSApp.terminate(nil)
+      return
+    }
+    showMainWindow()
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !flag {
+      showMainWindow()
+    }
+    return true
+  }
+
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    false
+  }
+
+  private func setupMainMenu() {
+    let mainMenu = NSMenu()
+
+    let appMenuItem = NSMenuItem()
+    mainMenu.addItem(appMenuItem)
+    let appMenu = NSMenu()
+    appMenu.addItem(withTitle: "退出 PureMusic", action: #selector(quitEntireApp), keyEquivalent: "q")
+    appMenuItem.submenu = appMenu
+
+    let editMenuItem = NSMenuItem()
+    mainMenu.addItem(editMenuItem)
+    let editMenu = NSMenu(title: "编辑")
+    editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+    editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editMenuItem.submenu = editMenu
+
+    let windowMenuItem = NSMenuItem()
+    mainMenu.addItem(windowMenuItem)
+    let windowMenu = NSMenu(title: "窗口")
+    windowMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    windowMenuItem.submenu = windowMenu
+
+    NSApp.mainMenu = mainMenu
+  }
+
+  @objc private func quitEntireApp() {
+    ipcClient.send(.quit)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+      NSApp.terminate(nil)
+    }
+  }
+
+  private func handleEvent(_ event: IPCEvent) {
+    switch event {
+    case .snapshot(let snap):
+      store.applySnapshot(snap)
+    case .progress(let t, let d, let lyricIdx):
+      store.applyProgress(currentTime: t, duration: d, currentLyricIndex: lyricIdx)
+    case .loginResult(let ok):
+      store.completeLogin(ok: ok)
+    case .searchDone:
+      store.completeSearch()
+    case .showWindow:
+      showMainWindow()
+    case .shutdown:
+      NSApp.terminate(nil)
+    }
+  }
+
+  private func showMainWindow() {
+    cancelExitTimer()
+    if NSApp.activationPolicy() != .regular {
+      NSApp.setActivationPolicy(.regular)
+    }
+
+    if let win = mainWindow {
+      if win.isMiniaturized { win.deminiaturize(nil) }
+      win.orderFrontRegardless()
+      win.makeKeyAndOrderFront(nil)
+      NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+      DispatchQueue.main.async {
+        win.makeKeyAndOrderFront(nil)
+        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+      }
+      return
+    }
+
+    let hosting = NSHostingController(rootView: ContentView(engine: store, ui: ContentUIState()))
+    let win = PureMusicWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered,
+      defer: false
+    )
+    win.title = ""
+    win.titleVisibility = .hidden
+    win.titlebarAppearsTransparent = true
+    win.isMovableByWindowBackground = false
+    win.center()
+    win.isReleasedWhenClosed = false
+    win.delegate = self
+    win.contentViewController = hosting
+    win.orderFrontRegardless()
+    win.makeKeyAndOrderFront(nil)
+    NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    DispatchQueue.main.async {
+      win.makeKeyAndOrderFront(nil)
+      NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    }
+    mainWindow = win
+  }
+
+  private func scheduleProcessExit() {
+    cancelExitTimer()
+    let task = DispatchWorkItem { [weak self] in
+      Task { @MainActor in
+        self?.ipcClient.disconnect()
+        NSApp.terminate(nil)
+      }
+    }
+    exitTimer = task
+    DispatchQueue.main.asyncAfter(deadline: .now() + backgroundExitDelay, execute: task)
+  }
+
+  private func cancelExitTimer() {
+    exitTimer?.cancel()
+    exitTimer = nil
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    sender.orderOut(nil)
+    NSApp.setActivationPolicy(.accessory)
+    scheduleProcessExit()
+    return false
+  }
+
+  func windowDidMiniaturize(_ notification: Notification) {
+    scheduleProcessExit()
+  }
+
+  func windowDidDeminiaturize(_ notification: Notification) {
+    cancelExitTimer()
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    cancelExitTimer()
+  }
+}
+
+final class TitlebarActionNSView: NSView {
+  var onClick: (() -> Void)?
+  var isActionEnabled: Bool = true
+
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  func performAction() {
+    onClick?()
+  }
+}
+
+struct TitlebarActionOverlay: NSViewRepresentable {
+  var isEnabled: Bool = true
+  let action: () -> Void
+
+  func makeNSView(context: Context) -> TitlebarActionNSView {
+    let v = TitlebarActionNSView()
+    v.isActionEnabled = isEnabled
+    v.onClick = action
+    return v
+  }
+
+  func updateNSView(_ nsView: TitlebarActionNSView, context: Context) {
+    nsView.isActionEnabled = isEnabled
+    nsView.onClick = action
+  }
+}
+
+final class PureMusicWindow: NSWindow {
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown, let content = contentView {
+      let winPt = event.locationInWindow
+      if let target = findTitlebarAction(in: content, windowPoint: winPt) {
+        target.performAction()
+        return
+      }
+      if event.clickCount == 2,
+         winPt.y >= frame.height - 32,
+         winPt.x >= 76,
+         !isTextInput(at: winPt, in: content) {
+        performZoom(nil)
+        return
+      }
+    }
+    super.sendEvent(event)
+  }
+
+  private func isTextInput(at windowPoint: NSPoint, in content: NSView) -> Bool {
+    guard let hit = content.hitTest(windowPoint) else { return false }
+    var cur: NSView? = hit
+    while let v = cur {
+      if v is NSTextField || v is NSTextView {
+        return true
+      }
+      cur = v.superview
+    }
+    return false
+  }
+
+  private func findTitlebarAction(in view: NSView, windowPoint: NSPoint) -> TitlebarActionNSView? {
+    guard !view.isHidden, view.alphaValue > 0.01 else { return nil }
+    for sub in view.subviews.reversed() {
+      if let found = findTitlebarAction(in: sub, windowPoint: windowPoint) {
+        return found
+      }
+    }
+    if let actionView = view as? TitlebarActionNSView, actionView.isActionEnabled {
+      let localPt = actionView.convert(windowPoint, from: nil)
+      if actionView.bounds.contains(localPt) {
+        return actionView
+      }
+    }
+    return nil
+  }
+}
+
+@main
+struct PureMusicUILauncher {
+  static func main() {
+    signal(SIGPIPE, SIG_IGN)
+    let app = NSApplication.shared
+    let delegate = UIAppDelegate()
+    app.delegate = delegate
+    app.run()
+  }
+}

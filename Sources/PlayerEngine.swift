@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Combine
 import Foundation
@@ -76,6 +77,13 @@ final class PlayerEngine: ObservableObject {
   private var playTask: Task<Void, Never>?
   private var lyricTask: Task<Void, Never>?
   private var artworkTask: Task<Void, Never>?
+  private var currentArtwork: (songId: Int, image: NSImage)?
+  private let artworkSession: URLSession = {
+    let cfg = URLSessionConfiguration.ephemeral
+    cfg.urlCache = nil
+    cfg.timeoutIntervalForRequest = 8
+    return URLSession(configuration: cfg)
+  }()
   private var pendingResumeTime: Double? = nil
   private var lastSavedSec: Int = -1
   private var consecutiveFailures: Int = 0
@@ -572,15 +580,19 @@ final class PlayerEngine: ObservableObject {
       MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
       MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
     ]
-    if let coverURL = song.coverThumbURL, let cached = ImageCache.shared.image(for: coverURL) {
-      info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
+    if let art = currentArtwork, art.songId == song.id {
+      info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: art.image.size) { _ in art.image }
     }
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    if let coverURL = song.coverThumbURL, ImageCache.shared.image(for: coverURL) == nil {
+    if let coverURL = song.coverThumbURL, currentArtwork?.songId != song.id {
       artworkTask?.cancel()
+      let session = artworkSession
       artworkTask = Task { [weak self] in
-        guard let img = await ImageCache.shared.load(url: coverURL), !Task.isCancelled else { return }
+        guard let (data, _) = try? await session.data(from: coverURL),
+              !Task.isCancelled,
+              let img = NSImage(data: data) else { return }
         guard let self, self.currentSong?.id == song.id else { return }
+        self.currentArtwork = (song.id, img)
         var current = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? info
         current[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = current

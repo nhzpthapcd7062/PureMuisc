@@ -27,6 +27,15 @@
 	</dict>
 	<key>files2</key>
 	<dict>
+		<key>MacOS/PureMusicUI</key>
+		<dict>
+			<key>cdhash</key>
+			<data>
+			Lv8Wv303J7VsfAgGIF4ew8HDMoo=
+			</data>
+			<key>requirement</key>
+			<string>cdhash H"2eff16bf7d3727b56c7c0806205e1ec3c1c3328a"</string>
+		</dict>
 		<key>Resources/AppIcon.icns</key>
 		<dict>
 			<key>hash2</key>

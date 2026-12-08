@@ -230,7 +230,7 @@ struct ContentView: View {
       .help("我喜欢")
 
       Button {
-        ui.cookieInput = NeteaseAPI.shared.rawCookie
+        ui.cookieInput = engine.savedCookieText()
         ui.loginError = ""
         ui.showLoginSheet = true
       } label: {
@@ -243,7 +243,7 @@ struct ContentView: View {
       .buttonStyle(.plain)
       .overlay {
         TitlebarActionOverlay(isEnabled: !ui.showLyricDrawer) {
-          ui.cookieInput = NeteaseAPI.shared.rawCookie
+          ui.cookieInput = engine.savedCookieText()
           ui.loginError = ""
           ui.showLoginSheet = true
         }

@@ -8,28 +8,41 @@ RES="$ROOT/Resources"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
+# 1. 常驻后台播放内核（彻底不链接 SwiftUI / CoreText / ImageCache）
+swiftc \
+  -O \
+  -target arm64-apple-macosx14.0 \
+  -parse-as-library \
+  -framework AppKit \
+  -framework AVFoundation \
+  -framework MediaPlayer \
+  -framework Security \
+  -framework QuartzCore \
+  "$ROOT/Sources/Models.swift" \
+  "$ROOT/Sources/IPCProtocol.swift" \
+  "$ROOT/Sources/NeteaseCrypto.swift" \
+  "$ROOT/Sources/NeteaseAPI.swift" \
+  "$ROOT/Sources/PlayerEngine.swift" \
+  "$ROOT/Sources/StatusBarPlayerView.swift" \
+  "$ROOT/Sources/CoreMain.swift" \
+  -o "$APP/Contents/MacOS/PureMusic"
+
+# 2. 按需拉起的前台 UI 进程（关窗 10 秒后完全退出释放 SwiftUI / Metal 内存）
 swiftc \
   -O \
   -target arm64-apple-macosx14.0 \
   -parse-as-library \
   -framework AppKit \
   -framework SwiftUI \
-  -framework AVFoundation \
-  -framework MediaPlayer \
-  -framework Security \
   -framework CoreText \
   "$ROOT/Sources/Models.swift" \
   "$ROOT/Sources/AppIcons.swift" \
   "$ROOT/Sources/ImageCache.swift" \
   "$ROOT/Sources/IPCProtocol.swift" \
-  "$ROOT/Sources/NeteaseCrypto.swift" \
-  "$ROOT/Sources/NeteaseAPI.swift" \
-  "$ROOT/Sources/PlayerEngine.swift" \
   "$ROOT/Sources/PlayerStore.swift" \
-  "$ROOT/Sources/StatusBarPlayerView.swift" \
   "$ROOT/Sources/ContentView.swift" \
-  "$ROOT/Sources/AppDelegate.swift" \
-  -o "$APP/Contents/MacOS/PureMusic"
+  "$ROOT/Sources/UIMain.swift" \
+  -o "$APP/Contents/MacOS/PureMusicUI"
 
 cp "$RES/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$RES/tray-icon.png" "$APP/Contents/Resources/tray-icon.png"
@@ -72,3 +85,5 @@ codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 
 echo "Built: $APP"
 du -sh "$APP"
+echo "--- Core linked frameworks ---"
+otool -L "$APP/Contents/MacOS/PureMusic" | grep -E "SwiftUI|AVFoundation|AppKit" || true
