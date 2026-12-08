@@ -21,9 +21,11 @@ swiftc \
   "$ROOT/Sources/Models.swift" \
   "$ROOT/Sources/AppIcons.swift" \
   "$ROOT/Sources/ImageCache.swift" \
+  "$ROOT/Sources/IPCProtocol.swift" \
   "$ROOT/Sources/NeteaseCrypto.swift" \
   "$ROOT/Sources/NeteaseAPI.swift" \
   "$ROOT/Sources/PlayerEngine.swift" \
+  "$ROOT/Sources/PlayerStore.swift" \
   "$ROOT/Sources/StatusBarPlayerView.swift" \
   "$ROOT/Sources/ContentView.swift" \
   "$ROOT/Sources/AppDelegate.swift" \

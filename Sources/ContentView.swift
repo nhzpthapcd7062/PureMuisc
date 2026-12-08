@@ -98,7 +98,7 @@ final class ContentUIState: ObservableObject {
 }
 
 struct ContentView: View {
-  @ObservedObject var engine = PlayerEngine.shared
+  @ObservedObject var engine: PlayerStore
   @ObservedObject var ui: ContentUIState
 
   var body: some View {
@@ -273,7 +273,7 @@ struct ContentView: View {
             .foregroundStyle(.orange)
           Spacer()
           Button {
-            engine.statusMessage = ""
+            engine.clearStatus()
           } label: {
             AppIcon(glyph: .close, size: 13)
               .foregroundStyle(.secondary)
@@ -352,8 +352,7 @@ struct ContentView: View {
         Spacer()
         if !engine.queue.isEmpty {
           Button {
-            engine.queue.removeAll()
-            engine.currentIndex = -1
+            engine.clearQueue()
           } label: {
             AppIcon(glyph: .delete, size: 14)
               .foregroundStyle(.secondary)

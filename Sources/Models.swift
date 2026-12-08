@@ -63,7 +63,7 @@ enum AudioQuality: String, CaseIterable, Identifiable {
   }
 }
 
-struct LyricLine: Identifiable, Equatable {
+struct LyricLine: Identifiable, Codable, Equatable {
   let id: Int
   let time: Double
   let text: String

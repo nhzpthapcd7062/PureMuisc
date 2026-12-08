@@ -587,4 +587,28 @@ final class PlayerEngine: ObservableObject {
       }
     }
   }
+
+  func makeSnapshot() -> PlayerSnapshot {
+    PlayerSnapshot(
+      user: user,
+      favoriteSongs: favoriteSongs,
+      searchResults: searchResults,
+      likedIds: Array(likedIds),
+      queue: queue,
+      currentIndex: currentIndex,
+      currentSong: currentSong,
+      isPlaying: isPlaying,
+      isLoadingSong: isLoadingSong,
+      currentTime: currentTime,
+      duration: duration,
+      volume: volume,
+      playMode: playMode.rawValue,
+      quality: quality.rawValue,
+      actualQuality: actualQuality?.rawValue,
+      statusMessage: statusMessage,
+      lyrics: lyrics,
+      currentLyricIndex: currentLyricIndex,
+      isLoadingLyrics: isLoadingLyrics
+    )
+  }
 }
