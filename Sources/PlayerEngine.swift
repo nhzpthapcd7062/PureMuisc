@@ -60,14 +60,19 @@ final class PlayerEngine: ObservableObject {
     return ""
   }
 
-  var currentLyricProgress: Double {
-    guard currentLyricIndex >= 0, currentLyricIndex < lyrics.count else { return 0 }
+  var currentLyricSpan: Double {
+    guard currentLyricIndex >= 0, currentLyricIndex < lyrics.count else { return 4.0 }
     let start = lyrics[currentLyricIndex].time
     let nextTime = (currentLyricIndex + 1 < lyrics.count)
       ? lyrics[currentLyricIndex + 1].time
-      : max(duration, start + 4)
-    let span = max(0.8, nextTime - start)
-    return min(max((currentTime - start) / span, 0), 1)
+      : max(duration, start + 4.0)
+    return max(0.8, nextTime - start)
+  }
+
+  var currentLyricProgress: Double {
+    guard currentLyricIndex >= 0, currentLyricIndex < lyrics.count else { return 0 }
+    let start = lyrics[currentLyricIndex].time
+    return min(max((currentTime - start) / currentLyricSpan, 0), 1)
   }
 
   private let player = AVPlayer()
@@ -136,7 +141,7 @@ final class PlayerEngine: ObservableObject {
       guard !Task.isCancelled else { return }
       self.lyrics = fetched
       self.syncLyricIndex(for: self.currentTime)
-      self.onLyricChanged?()
+      self.onStateChanged?()
     }
   }
 
@@ -245,7 +250,7 @@ final class PlayerEngine: ObservableObject {
       self.lyrics = fetched
       self.isLoadingLyrics = false
       self.syncLyricIndex(for: self.currentTime)
-      self.onLyricChanged?()
+      self.onStateChanged?()
     }
 
     playTask?.cancel()
@@ -266,7 +271,11 @@ final class PlayerEngine: ObservableObject {
         player.replaceCurrentItem(with: item)
         player.volume = volume
         if let startAt, startAt > 1 {
-          await player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600))
+          await player.seek(
+            to: CMTime(seconds: startAt, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+          )
         }
         player.play()
         isPlaying = true
@@ -388,7 +397,11 @@ final class PlayerEngine: ObservableObject {
         player.replaceCurrentItem(with: item)
         player.volume = volume
         if resumeTime > 1 {
-          await player.seek(to: CMTime(seconds: resumeTime, preferredTimescale: 600))
+          await player.seek(
+            to: CMTime(seconds: resumeTime, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+          )
         }
         if shouldPlay { player.play() }
         isPlaying = shouldPlay
@@ -408,7 +421,7 @@ final class PlayerEngine: ObservableObject {
     guard seconds.isFinite && seconds >= 0 else { return }
     let target = CMTime(seconds: seconds, preferredTimescale: 600)
     if player.currentItem != nil {
-      player.seek(to: target)
+      player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
     } else {
       pendingResumeTime = seconds
     }
@@ -550,7 +563,8 @@ final class PlayerEngine: ObservableObject {
       NotificationCenter.default.removeObserver(endObserver)
     }
     itemStatusObserver?.invalidate()
-    let item = AVPlayerItem(url: url)
+    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    let item = AVPlayerItem(asset: asset)
     item.preferredForwardBufferDuration = 5.0
     endObserver = NotificationCenter.default.addObserver(
       forName: .AVPlayerItemDidPlayToEndTime,

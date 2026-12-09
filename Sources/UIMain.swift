@@ -117,10 +117,10 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if win.isMiniaturized { win.deminiaturize(nil) }
       win.orderFrontRegardless()
       win.makeKeyAndOrderFront(nil)
-      NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+      NSApp.activate()
       DispatchQueue.main.async {
         win.makeKeyAndOrderFront(nil)
-        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        NSApp.activate()
       }
       return
     }
@@ -142,10 +142,10 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     win.contentViewController = hosting
     win.orderFrontRegardless()
     win.makeKeyAndOrderFront(nil)
-    NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    NSApp.activate()
     DispatchQueue.main.async {
       win.makeKeyAndOrderFront(nil)
-      NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+      NSApp.activate()
     }
     mainWindow = win
   }
@@ -175,7 +175,7 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   func windowDidMiniaturize(_ notification: Notification) {
-    scheduleProcessExit()
+    cancelExitTimer()
   }
 
   func windowDidDeminiaturize(_ notification: Notification) {

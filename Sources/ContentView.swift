@@ -32,6 +32,7 @@ final class ContentUIState: ObservableObject {
   @Published var cookieInput: String = ""
   @Published var loginError: String = ""
   @Published var isLoggingIn: Bool = false
+  @Published var draggingProgress: Double? = nil
   private var volumeHoverTask: Task<Void, Never>?
   private var qualityHoverTask: Task<Void, Never>?
   private var playModeHoverTask: Task<Void, Never>?
@@ -605,17 +606,26 @@ struct ContentView: View {
     VStack(spacing: 0) {
       GeometryReader { geo in
         let progress = engine.duration > 0 ? min(max(engine.currentTime / engine.duration, 0), 1) : 0
+        let displayedProgress = ui.draggingProgress ?? progress
         ZStack(alignment: .leading) {
           Rectangle().fill(Color.primary.opacity(0.08))
           Rectangle().fill(Color.accentColor)
-            .frame(width: geo.size.width * progress)
+            .frame(width: geo.size.width * displayedProgress)
         }
         .contentShape(Rectangle())
         .gesture(
           DragGesture(minimumDistance: 0)
             .onChanged { value in
               guard engine.duration > 0 else { return }
+              ui.draggingProgress = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
+            }
+            .onEnded { value in
+              guard engine.duration > 0 else {
+                ui.draggingProgress = nil
+                return
+              }
               let ratio = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
+              ui.draggingProgress = nil
               engine.seek(to: ratio * engine.duration)
             }
         )
@@ -623,7 +633,8 @@ struct ContentView: View {
       .frame(height: 4)
 
       HStack {
-        Text(engine.duration > 0 ? formatTime(engine.currentTime) : "00:00")
+        let previewTime = ui.draggingProgress.map { $0 * engine.duration } ?? engine.currentTime
+        Text(engine.duration > 0 ? formatTime(previewTime) : "00:00")
         Spacer()
         Text(engine.duration > 0 ? formatTime(engine.duration) : "00:00")
       }

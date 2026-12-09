@@ -102,18 +102,17 @@ final class IPCSocketServer {
   private let queue = DispatchQueue(label: "com.puremusic.ipc.server")
   private var listenFD: Int32 = -1
   private var acceptSource: DispatchSourceRead?
-  private var clientFD: Int32 = -1
-  private var clientSource: DispatchSourceRead?
-  private var readBuffer = Data()
+  private var clients: [Int32: DispatchSourceRead] = [:]
+  private var readBuffers: [Int32: Data] = [:]
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
-  var onClientConnected: (() -> Void)?
+  var onClientConnected: ((Int32) -> Void)?
   var onClientDisconnected: (() -> Void)?
   var onCommand: ((IPCCommand) -> Void)?
 
   var hasConnectedClient: Bool {
-    queue.sync { clientFD >= 0 }
+    queue.sync { !clients.isEmpty }
   }
 
   func start() -> Bool {
@@ -135,7 +134,7 @@ final class IPCSocketServer {
       return false
     }
     Darwin.chmod(path, 0o600)
-    guard Darwin.listen(fd, 4) == 0 else {
+    guard Darwin.listen(fd, 8) == 0 else {
       Darwin.close(fd)
       return false
     }
@@ -157,10 +156,7 @@ final class IPCSocketServer {
     let newFD = Darwin.accept(listenFD, nil, nil)
     guard newFD >= 0 else { return }
 
-    closeClientLocked()
-    clientFD = newFD
-    readBuffer.removeAll(keepingCapacity: true)
-
+    readBuffers[newFD] = Data()
     let src = DispatchSource.makeReadSource(fileDescriptor: newFD, queue: queue)
     src.setEventHandler { [weak self] in
       self?.readFromClient(fd: newFD)
@@ -168,11 +164,11 @@ final class IPCSocketServer {
     src.setCancelHandler {
       Darwin.close(newFD)
     }
+    clients[newFD] = src
     src.resume()
-    clientSource = src
 
     DispatchQueue.main.async { [weak self] in
-      self?.onClientConnected?()
+      self?.onClientConnected?(newFD)
     }
   }
 
@@ -181,30 +177,43 @@ final class IPCSocketServer {
     let n = Darwin.read(fd, &tmp, tmp.count)
     if n <= 0 {
       if n < 0 && errno == EINTR { return }
-      closeClientLocked()
-      DispatchQueue.main.async { [weak self] in
-        self?.onClientDisconnected?()
+      closeClientLocked(fd: fd)
+      if clients.isEmpty {
+        DispatchQueue.main.async { [weak self] in
+          self?.onClientDisconnected?()
+        }
       }
       return
     }
-    readBuffer.append(tmp, count: n)
-    while let nl = readBuffer.firstIndex(of: 0x0A) {
-      let line = readBuffer.subdata(in: 0..<nl)
-      readBuffer.removeSubrange(0...nl)
+    var buf = readBuffers[fd] ?? Data()
+    buf.append(tmp, count: n)
+    while let nl = buf.firstIndex(of: 0x0A) {
+      let line = buf.subdata(in: 0..<nl)
+      buf.removeSubrange(0...nl)
       guard !line.isEmpty, let cmd = try? decoder.decode(IPCCommand.self, from: line) else { continue }
       DispatchQueue.main.async { [weak self] in
         self?.onCommand?(cmd)
       }
     }
+    readBuffers[fd] = buf
   }
 
-  func send(_ event: IPCEvent) {
+  func send(_ event: IPCEvent, to targetFD: Int32? = nil) {
     guard var payload = try? encoder.encode(event) else { return }
     payload.append(0x0A)
     queue.async { [weak self] in
-      guard let self, self.clientFD >= 0 else { return }
-      if !writeAll(fd: self.clientFD, data: payload) {
-        self.closeClientLocked()
+      guard let self else { return }
+      let fds: [Int32] = if let targetFD {
+        self.clients[targetFD] != nil ? [targetFD] : []
+      } else {
+        Array(self.clients.keys)
+      }
+      for fd in fds {
+        if !writeAll(fd: fd, data: payload) {
+          self.closeClientLocked(fd: fd)
+        }
+      }
+      if !fds.isEmpty && self.clients.isEmpty {
         DispatchQueue.main.async { [weak self] in
           self?.onClientDisconnected?()
         }
@@ -212,20 +221,18 @@ final class IPCSocketServer {
     }
   }
 
-  private func closeClientLocked() {
-    if let src = clientSource {
-      clientSource = nil
-      clientFD = -1
+  private func closeClientLocked(fd: Int32) {
+    readBuffers.removeValue(forKey: fd)
+    if let src = clients.removeValue(forKey: fd) {
       src.cancel()
-    } else if clientFD >= 0 {
-      Darwin.close(clientFD)
-      clientFD = -1
     }
   }
 
   func stop() {
     queue.sync {
-      closeClientLocked()
+      for fd in Array(clients.keys) {
+        closeClientLocked(fd: fd)
+      }
       if let src = acceptSource {
         acceptSource = nil
         listenFD = -1

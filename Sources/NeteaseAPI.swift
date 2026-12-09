@@ -222,10 +222,16 @@ final class NeteaseAPI: @unchecked Sendable {
   private static func parseLRC(_ lrc: String, translationLrc: String) -> [LyricLine] {
     func extractMap(_ text: String) -> [(Double, String)] {
       var result: [(Double, String)] = []
-      let pattern = #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#
+      var offsetSec = 0.0
+      let offsetRegex = try? NSRegularExpression(pattern: #"\[offset:\s*([+-]?\d+)\s*\]"#, options: .caseInsensitive)
+      let pattern = #"\[(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?\]"#
       guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
       for rawLine in text.components(separatedBy: .newlines) {
         let ns = rawLine as NSString
+        if let om = offsetRegex?.firstMatch(in: rawLine, range: NSRange(location: 0, length: ns.length)),
+           let ms = Double(ns.substring(with: om.range(at: 1))) {
+          offsetSec = ms / 1000.0
+        }
         let matches = regex.matches(in: rawLine, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { continue }
         let content = regex.stringByReplacingMatches(
@@ -242,7 +248,8 @@ final class NeteaseAPI: @unchecked Sendable {
             let frac = ns.substring(with: m.range(at: 3))
             msVal = (Double(frac) ?? 0) / pow(10.0, Double(frac.count))
           }
-          result.append((minVal * 60.0 + secVal + msVal, content))
+          let t = max(0, minVal * 60.0 + secVal + msVal - offsetSec)
+          result.append((t, content))
         }
       }
       return result.sorted { $0.0 < $1.0 }

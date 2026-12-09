@@ -5,7 +5,6 @@ import Darwin
 final class CoreAppDelegate: NSObject, NSApplicationDelegate {
   private var statusItem: NSStatusItem!
   private var statusBarView: StatusBarPlayerView!
-  private var statusBarEventMonitor: Any?
   private let ipcServer = IPCSocketServer()
   private var uiProcess: Process?
 
@@ -20,10 +19,14 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
     }
     engine.onLyricChanged = { [weak self] in
       self?.updateStatusBar()
-      self?.pushSnapshot()
+      self?.ipcServer.send(.progress(
+        currentTime: engine.currentTime,
+        duration: engine.duration,
+        currentLyricIndex: engine.currentLyricIndex
+      ))
     }
     engine.onLyricProgress = { [weak self] progress in
-      self?.statusBarView?.updateLyricProgress(progress, animated: true)
+      self?.statusBarView?.syncLyricProgress(progress, lineDuration: engine.currentLyricSpan)
       self?.ipcServer.send(.progress(
         currentTime: engine.currentTime,
         duration: engine.duration,
@@ -31,9 +34,9 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
       ))
     }
 
-    ipcServer.onClientConnected = { [weak self] in
+    ipcServer.onClientConnected = { [weak self] fd in
       guard let self else { return }
-      self.pushSnapshot()
+      self.pushSnapshot(to: fd)
       self.activateUIProcess()
     }
     ipcServer.onCommand = { [weak self] cmd in
@@ -58,14 +61,14 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
     ipcServer.stop()
   }
 
-  private func pushSnapshot() {
+  private func pushSnapshot(to fd: Int32? = nil) {
     guard ipcServer.hasConnectedClient else { return }
-    ipcServer.send(.snapshot(PlayerEngine.shared.makeSnapshot()))
+    ipcServer.send(.snapshot(PlayerEngine.shared.makeSnapshot()), to: fd)
   }
 
   private func activateUIProcess() {
     if let pid = uiProcess?.processIdentifier, uiProcess?.isRunning == true {
-      NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+      NSRunningApplication(processIdentifier: pid)?.activate(options: .activateAllWindows)
     }
   }
 
@@ -164,7 +167,9 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
 
   private func setupMenuBarIcon() {
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let view = StatusBarPlayerView(frame: NSRect(x: 0, y: 0, width: 30, height: NSStatusBar.system.thickness))
+    let thickness = NSStatusBar.system.thickness
+    let view = StatusBarPlayerView(frame: NSRect(x: 0, y: 0, width: 30, height: thickness))
+    view.autoresizingMask = [.width, .height]
     view.onPrev = { PlayerEngine.shared.prev() }
     view.onTogglePlay = { PlayerEngine.shared.togglePlay() }
     view.onNext = { PlayerEngine.shared.next() }
@@ -175,51 +180,16 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
       self?.showTrayMenu(from: anchor)
     }
     view.onWidthChanged = { [weak self] width in
-      self?.statusItem.length = width
+      guard let self else { return }
+      self.statusItem.length = width
+      let h = self.statusBarView.frame.height > 0 ? self.statusBarView.frame.height : NSStatusBar.system.thickness
+      if abs(self.statusBarView.frame.width - width) > 0.5 {
+        self.statusBarView.frame = NSRect(x: 0, y: 0, width: width, height: h)
+      }
     }
     statusBarView = view
-
-    if let button = statusItem.button {
-      button.title = ""
-      button.image = nil
-      button.isBordered = false
-      button.isEnabled = true
-      (button.cell as? NSButtonCell)?.highlightsBy = []
-      (button.cell as? NSButtonCell)?.showsStateBy = []
-      view.frame = button.bounds
-      view.autoresizingMask = [.width, .height]
-      button.addSubview(view)
-    }
-    installStatusBarEventMonitor()
+    statusItem.view = view
     updateStatusBar()
-  }
-
-  private func installStatusBarEventMonitor() {
-    if let monitor = statusBarEventMonitor {
-      NSEvent.removeMonitor(monitor)
-    }
-    statusBarEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown]) { [weak self] event in
-      guard let self,
-            let statusWin = self.statusItem.button?.window,
-            statusWin.isVisible else {
-        return event
-      }
-      let screenPt = NSEvent.mouseLocation
-      guard statusWin.frame.contains(screenPt) else {
-        return event
-      }
-      let winPt = statusWin.convertPoint(fromScreen: screenPt)
-      let localPt = self.statusBarView.convert(winPt, from: nil)
-      guard self.statusBarView.bounds.contains(localPt) else {
-        return event
-      }
-      if event.type == .leftMouseUp {
-        return nil
-      }
-      let isRight = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
-      self.statusBarView.handleDirectClick(isRightClick: isRight, localPoint: localPt)
-      return nil
-    }
   }
 
   private func updateStatusBar() {
@@ -227,7 +197,8 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
     statusBarView?.update(
       lyric: engine.currentLyricText,
       isPlaying: engine.isPlaying,
-      lyricProgress: engine.currentLyricProgress
+      lyricProgress: engine.currentLyricProgress,
+      lineDuration: engine.currentLyricSpan
     )
   }
 

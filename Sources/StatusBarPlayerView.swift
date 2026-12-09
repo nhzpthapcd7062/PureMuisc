@@ -11,10 +11,11 @@ final class StatusBarPlayerView: NSView {
   var onWidthChanged: ((CGFloat) -> Void)?
 
   private let lyricClipView = NSView()
-  private let lyricContentView = NSView()
-  private let lyricLabel = NSTextField(labelWithString: "")
-  private let lyricHighlightClipView = NSView()
-  private let lyricHighlightLabel = NSTextField(labelWithString: "")
+  private let lyricContentLayer = CALayer()
+  private let lyricBaseLayer = CATextLayer()
+  private let lyricHighlightLayer = CATextLayer()
+  private let lyricHighlightMaskLayer = CALayer()
+  private let lyricFont = NSFont.systemFont(ofSize: 12, weight: .regular)
 
   private let controlsContainer = NSView()
   private let prevView = NSImageView()
@@ -30,8 +31,12 @@ final class StatusBarPlayerView: NSView {
   private var pressResetTask: Task<Void, Never>?
   private var lyricText: String = ""
   private var lyricProgress: Double = 0
+  private var lyricLineDuration: Double = 4.0
   private var measuredLyricWidth: CGFloat = 0
   private var isPlaying: Bool = false
+  private var animStartMediaTime: CFTimeInterval = 0
+  private var animStartProgress: Double = 0
+  private var lastLayoutSize: NSSize = .zero
 
   private let compactWidth: CGFloat = 112
   private let idleWidth: CGFloat = 26
@@ -68,18 +73,17 @@ final class StatusBarPlayerView: NSView {
     lyricClipView.layer?.masksToBounds = true
     addSubview(lyricClipView)
 
-    lyricContentView.wantsLayer = true
-    lyricClipView.addSubview(lyricContentView)
+    lyricContentLayer.anchorPoint = CGPoint(x: 0, y: 0)
+    lyricClipView.layer?.addSublayer(lyricContentLayer)
 
-    configureLyricLabel(lyricLabel, color: NSColor.labelColor.withAlphaComponent(0.75))
-    lyricContentView.addSubview(lyricLabel)
+    configureLyricLayer(lyricBaseLayer, color: NSColor.labelColor.withAlphaComponent(0.75))
+    lyricContentLayer.addSublayer(lyricBaseLayer)
 
-    lyricHighlightClipView.wantsLayer = true
-    lyricHighlightClipView.layer?.masksToBounds = true
-    lyricContentView.addSubview(lyricHighlightClipView)
-
-    configureLyricLabel(lyricHighlightLabel, color: highlightLyricColor)
-    lyricHighlightClipView.addSubview(lyricHighlightLabel)
+    configureLyricLayer(lyricHighlightLayer, color: highlightLyricColor)
+    lyricHighlightMaskLayer.backgroundColor = NSColor.black.cgColor
+    lyricHighlightMaskLayer.anchorPoint = CGPoint(x: 0, y: 0)
+    lyricHighlightLayer.mask = lyricHighlightMaskLayer
+    lyricContentLayer.addSublayer(lyricHighlightLayer)
 
     configureIconView(prevView, symbol: "backward.end")
     configureIconView(playView, symbol: "play")
@@ -104,18 +108,29 @@ final class StatusBarPlayerView: NSView {
     addSubview(fallbackIconView)
   }
 
-  private func configureLyricLabel(_ label: NSTextField, color: NSColor) {
-    label.font = NSFont.systemFont(ofSize: 12, weight: .regular)
-    label.textColor = color
-    label.lineBreakMode = .byClipping
-    label.alignment = .center
-    label.maximumNumberOfLines = 1
-    label.wantsLayer = true
+  private func configureLyricLayer(_ layer: CATextLayer, color: NSColor) {
+    layer.font = lyricFont
+    layer.fontSize = lyricFont.pointSize
+    layer.foregroundColor = color.cgColor
+    layer.alignmentMode = .center
+    layer.truncationMode = .none
+    layer.isWrapped = false
+    layer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
   }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    lyricHighlightLabel.textColor = highlightLyricColor
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      lyricBaseLayer.foregroundColor = NSColor.labelColor.withAlphaComponent(0.75).cgColor
+      lyricHighlightLayer.foregroundColor = highlightLyricColor.cgColor
+    }
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    lyricBaseLayer.contentsScale = scale
+    lyricHighlightLayer.contentsScale = scale
   }
 
   private func trayIconImage(size: CGFloat) -> NSImage? {
@@ -146,70 +161,133 @@ final class StatusBarPlayerView: NSView {
     return img
   }
 
-  func update(lyric: String, isPlaying: Bool, lyricProgress: Double) {
+  func update(lyric: String, isPlaying: Bool, lyricProgress: Double, lineDuration: Double) {
     let textChanged = lyric != self.lyricText
+    let playStateChanged = isPlaying != self.isPlaying
+    let durationChanged = abs(lineDuration - self.lyricLineDuration) > 0.1
     self.lyricText = lyric
     self.isPlaying = isPlaying
     self.lyricProgress = min(max(lyricProgress, 0), 1)
+    self.lyricLineDuration = max(0.8, lineDuration)
 
     if textChanged {
-      lyricLabel.stringValue = lyric
-      lyricHighlightLabel.stringValue = lyric
-      let attrs: [NSAttributedString.Key: Any] = [.font: lyricLabel.font ?? NSFont.systemFont(ofSize: 12)]
-      measuredLyricWidth = lyric.isEmpty ? 0 : ceil((lyric as NSString).size(withAttributes: attrs).width) + 2
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      lyricBaseLayer.string = lyric
+      lyricHighlightLayer.string = lyric
+      CATransaction.commit()
+      let attrs: [NSAttributedString.Key: Any] = [.font: lyricFont]
+      measuredLyricWidth = lyric.isEmpty ? 0 : ceil((lyric as NSString).size(withAttributes: attrs).width) + 4
     }
-    lyricHighlightLabel.textColor = highlightLyricColor
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      lyricBaseLayer.foregroundColor = NSColor.labelColor.withAlphaComponent(0.75).cgColor
+      lyricHighlightLayer.foregroundColor = highlightLyricColor.cgColor
+    }
     playView.image = symbolImage(isPlaying ? "pause" : "play", size: 13)
 
     refreshAppearanceAndWidth()
-    applyLyricProgressLayout(animated: !textChanged)
+    if textChanged {
+      layoutLyricStaticGeometry()
+      restartLyricAnimation()
+    } else if playStateChanged || durationChanged {
+      restartLyricAnimation()
+    }
   }
 
-  func updateLyricProgress(_ progress: Double, animated: Bool) {
-    self.lyricProgress = min(max(progress, 0), 1)
-    guard !lyricClipView.isHidden else { return }
-    applyLyricProgressLayout(animated: animated)
+  func syncLyricProgress(_ progress: Double, lineDuration: Double) {
+    let clamped = min(max(progress, 0), 1)
+    let newDur = max(0.8, lineDuration)
+    self.lyricProgress = clamped
+    self.lyricLineDuration = newDur
+    guard !lyricClipView.isHidden, isPlaying else { return }
+    let elapsed = CACurrentMediaTime() - animStartMediaTime
+    let estimated = min(max(animStartProgress + elapsed / newDur, 0), 1)
+    if abs(estimated - clamped) > 0.12 {
+      restartLyricAnimation()
+    }
   }
 
-  private func targetLyricOffsetX() -> CGFloat {
-    let clipW = lyricClipView.bounds.width
-    let overflow = measuredLyricWidth - clipW
-    guard overflow > 1 else { return 0 }
-    let normalized = min(max((lyricProgress - 0.15) / 0.70, 0), 1)
-    return -overflow * CGFloat(normalized)
+  private func stopLyricAnimations() {
+    lyricContentLayer.removeAnimation(forKey: "lyricScroll")
+    lyricHighlightMaskLayer.removeAnimation(forKey: "karaokeSweep")
   }
 
-  private func applyLyricProgressLayout(animated: Bool) {
+  private func layoutLyricStaticGeometry() {
     let clipW = lyricClipView.bounds.width
     let h = lyricClipView.bounds.height
-    let textH = ceil(lyricLabel.intrinsicContentSize.height)
+    guard clipW > 0, h > 0 else { return }
+    let textH = ceil(lyricFont.ascender - lyricFont.descender + lyricFont.leading) + 2
     let textY = floor((h - textH) / 2)
     let overflows = measuredLyricWidth > clipW + 1
     let contentW = overflows ? measuredLyricWidth : clipW
+    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
 
-    lyricLabel.alignment = overflows ? .left : .center
-    lyricHighlightLabel.alignment = overflows ? .left : .center
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    lyricBaseLayer.contentsScale = scale
+    lyricHighlightLayer.contentsScale = scale
+    lyricBaseLayer.alignmentMode = overflows ? .left : .center
+    lyricHighlightLayer.alignmentMode = overflows ? .left : .center
+    lyricContentLayer.position = CGPoint(x: 0, y: 0)
+    lyricContentLayer.bounds = CGRect(x: 0, y: 0, width: contentW, height: h)
+    lyricBaseLayer.frame = CGRect(x: 0, y: textY, width: contentW, height: textH)
+    lyricHighlightLayer.frame = CGRect(x: 0, y: textY, width: contentW, height: textH)
+    CATransaction.commit()
+  }
 
-    let contentX = overflows ? targetLyricOffsetX() : 0
-    let targetContentFrame = NSRect(x: contentX, y: 0, width: contentW, height: h)
+  private func restartLyricAnimation() {
+    stopLyricAnimations()
+    guard !lyricClipView.isHidden else { return }
+    let clipW = lyricClipView.bounds.width
+    let h = lyricClipView.bounds.height
+    guard clipW > 0, h > 0 else { return }
 
+    let overflows = measuredLyricWidth > clipW + 1
+    let overflow = max(0, measuredLyricWidth - clipW)
     let textStartInContent: CGFloat = overflows ? 0 : max(0, (clipW - measuredLyricWidth) / 2)
-    let highlightW = measuredLyricWidth * CGFloat(lyricProgress)
-    let targetHighlightFrame = NSRect(x: textStartInContent, y: 0, width: highlightW, height: h)
+    let textH = lyricHighlightLayer.bounds.height > 0 ? lyricHighlightLayer.bounds.height : h
 
-    lyricLabel.frame = NSRect(x: 0, y: textY, width: contentW, height: textH)
-    lyricHighlightLabel.frame = NSRect(x: -textStartInContent, y: textY, width: contentW, height: textH)
+    let p = min(max(lyricProgress, 0), 1)
+    let normalizedScroll = min(max((p - 0.15) / 0.70, 0), 1)
+    let startX: CGFloat = overflows ? -overflow * CGFloat(normalizedScroll) : 0
+    let startHighlightW = measuredLyricWidth * CGFloat(p)
 
-    if animated && isPlaying {
-      NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0.48
-        ctx.timingFunction = CAMediaTimingFunction(name: .linear)
-        lyricContentView.animator().frame = targetContentFrame
-        lyricHighlightClipView.animator().frame = targetHighlightFrame
-      }
-    } else {
-      lyricContentView.frame = targetContentFrame
-      lyricHighlightClipView.frame = targetHighlightFrame
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    lyricContentLayer.transform = CATransform3DMakeTranslation(startX, 0, 0)
+    lyricHighlightMaskLayer.position = CGPoint(x: textStartInContent, y: 0)
+    lyricHighlightMaskLayer.bounds = CGRect(x: 0, y: 0, width: startHighlightW, height: textH)
+    CATransaction.commit()
+
+    animStartMediaTime = CACurrentMediaTime()
+    animStartProgress = p
+
+    guard isPlaying else { return }
+    let remainingLine = max(0.05, (1.0 - p) * lyricLineDuration)
+
+    if measuredLyricWidth > 0, p < 0.995 {
+      let sweep = CABasicAnimation(keyPath: "bounds.size.width")
+      sweep.fromValue = startHighlightW
+      sweep.toValue = measuredLyricWidth
+      sweep.duration = remainingLine
+      sweep.timingFunction = CAMediaTimingFunction(name: .linear)
+      sweep.fillMode = .forwards
+      sweep.isRemovedOnCompletion = false
+      lyricHighlightMaskLayer.add(sweep, forKey: "karaokeSweep")
+    }
+
+    if overflows, p < 0.85 {
+      let delay = max(0, (0.15 - p) * lyricLineDuration)
+      let scrollDur = max(0.05, (0.85 - max(p, 0.15)) * lyricLineDuration)
+      let scroll = CABasicAnimation(keyPath: "transform.translation.x")
+      scroll.fromValue = startX
+      scroll.toValue = -overflow
+      scroll.beginTime = CACurrentMediaTime() + delay
+      scroll.duration = scrollDur
+      scroll.timingFunction = CAMediaTimingFunction(name: .linear)
+      scroll.fillMode = .both
+      scroll.isRemovedOnCompletion = false
+      lyricContentLayer.add(scroll, forKey: "lyricScroll")
     }
   }
 
@@ -253,8 +331,26 @@ final class StatusBarPlayerView: NSView {
     }
   }
 
+  private func currentLocalPoint(from event: NSEvent) -> NSPoint {
+    if let win = self.window {
+      let winPt = win.convertPoint(fromScreen: NSEvent.mouseLocation)
+      return convert(winPt, from: nil)
+    }
+    return convert(event.locationInWindow, from: nil)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    let local = currentLocalPoint(from: event)
+    let isRight = event.modifierFlags.contains(.control)
+    handleDirectClick(isRightClick: isRight, localPoint: local)
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    let local = currentLocalPoint(from: event)
+    handleDirectClick(isRightClick: true, localPoint: local)
+  }
+
   func handleDirectClick(isRightClick: Bool, localPoint: NSPoint) {
-    (superview as? NSStatusBarButton)?.highlight(false)
     if isRightClick {
       onOpenMenu?(self)
       return
@@ -283,6 +379,7 @@ final class StatusBarPlayerView: NSView {
 
   private func refreshAppearanceAndWidth() {
     let showIdleIcon = !isHovering && lyricText.isEmpty
+    let wasLyricHidden = lyricClipView.isHidden
     fallbackIconView.isHidden = !showIdleIcon
     lyricClipView.isHidden = isHovering || lyricText.isEmpty
     controlsContainer.isHidden = !isHovering
@@ -290,6 +387,11 @@ final class StatusBarPlayerView: NSView {
       hoveredSlot = nil
       pressedSlot = nil
       updateSlotHighlights()
+    }
+    if lyricClipView.isHidden {
+      stopLyricAnimations()
+    } else if wasLyricHidden {
+      restartLyricAnimation()
     }
 
     let targetWidth = showIdleIcon ? idleWidth : compactWidth
@@ -313,7 +415,11 @@ final class StatusBarPlayerView: NSView {
 
     let clipW = max(0, bounds.width - horizontalPad * 2)
     lyricClipView.frame = NSRect(x: horizontalPad, y: 0, width: clipW, height: h)
-    applyLyricProgressLayout(animated: false)
+    if lastLayoutSize != bounds.size {
+      lastLayoutSize = bounds.size
+      layoutLyricStaticGeometry()
+      restartLyricAnimation()
+    }
   }
 
   override func updateTrackingAreas() {
@@ -332,19 +438,18 @@ final class StatusBarPlayerView: NSView {
   }
 
   override func mouseEntered(with event: NSEvent) {
-    (superview as? NSStatusBarButton)?.highlight(false)
     if !isHovering {
       isHovering = true
       refreshAppearanceAndWidth()
     }
-    let local = convert(event.locationInWindow, from: nil)
+    let local = currentLocalPoint(from: event)
     hoveredSlot = slotIndex(at: local)
     updateSlotHighlights()
   }
 
   override func mouseMoved(with event: NSEvent) {
     guard isHovering else { return }
-    let local = convert(event.locationInWindow, from: nil)
+    let local = currentLocalPoint(from: event)
     let next = slotIndex(at: local)
     if next != hoveredSlot {
       hoveredSlot = next
@@ -353,7 +458,6 @@ final class StatusBarPlayerView: NSView {
   }
 
   override func mouseExited(with event: NSEvent) {
-    (superview as? NSStatusBarButton)?.highlight(false)
     guard isHovering else { return }
     isHovering = false
     refreshAppearanceAndWidth()
