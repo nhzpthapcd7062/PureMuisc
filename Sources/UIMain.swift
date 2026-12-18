@@ -6,6 +6,7 @@ import SwiftUI
 final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private let ipcClient = IPCSocketClient()
   private var store: PlayerStore!
+  private let uiState = ContentUIState()
   private var mainWindow: NSWindow?
   private var exitTimer: DispatchWorkItem?
   private let backgroundExitDelay: TimeInterval = 10.0
@@ -71,7 +72,19 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
     editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
     editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editMenu.addItem(.separator())
+    let findItem = NSMenuItem(title: "搜索", action: #selector(focusSearchBar), keyEquivalent: "f")
+    editMenu.addItem(findItem)
     editMenuItem.submenu = editMenu
+
+    let viewMenuItem = NSMenuItem()
+    mainMenu.addItem(viewMenuItem)
+    let viewMenu = NSMenu(title: "视图")
+    viewMenu.addItem(withTitle: "歌词", action: #selector(toggleLyrics), keyEquivalent: "l")
+    let queueItem = NSMenuItem(title: "播放列表", action: #selector(toggleQueue), keyEquivalent: "p")
+    queueItem.keyEquivalentModifierMask = [.command, .shift]
+    viewMenu.addItem(queueItem)
+    viewMenuItem.submenu = viewMenu
 
     let windowMenuItem = NSMenuItem()
     mainMenu.addItem(windowMenuItem)
@@ -81,6 +94,26 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     windowMenuItem.submenu = windowMenu
 
     NSApp.mainMenu = mainMenu
+  }
+
+  @objc private func focusSearchBar() {
+    uiState.showLyricDrawer = false
+    uiState.selectedTab = .search
+    uiState.showSearchBar = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+      if let win = self?.mainWindow as? PureMusicWindow {
+        win.focusFirstSearchField()
+      }
+    }
+  }
+
+  @objc private func toggleLyrics() {
+    guard store.currentSong != nil else { return }
+    uiState.showLyricDrawer.toggle()
+  }
+
+  @objc private func toggleQueue() {
+    uiState.showQueueDrawer.toggle()
   }
 
   @objc private func quitEntireApp() {
@@ -125,13 +158,32 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       return
     }
 
-    let hosting = NSHostingController(rootView: ContentView(engine: store, ui: ContentUIState()))
+    let hosting = NSHostingController(rootView: ContentView(engine: store, ui: uiState))
     let win = PureMusicWindow(
       contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
+    win.onSpacePressed = { [weak self] in
+      self?.store.togglePlay()
+    }
+    win.onEscapePressed = { [weak self] in
+      guard let ui = self?.uiState else { return false }
+      if ui.showQueueDrawer {
+        ui.showQueueDrawer = false
+        return true
+      }
+      if ui.showLyricDrawer {
+        ui.showLyricDrawer = false
+        return true
+      }
+      if ui.showSearchBar {
+        ui.showSearchBar = false
+        return true
+      }
+      return false
+    }
     win.title = ""
     win.titleVisibility = .hidden
     win.titlebarAppearsTransparent = true
@@ -170,6 +222,7 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     sender.orderOut(nil)
     NSApp.setActivationPolicy(.accessory)
+    ImageCache.shared.clear()
     scheduleProcessExit()
     return false
   }
@@ -217,7 +270,27 @@ struct TitlebarActionOverlay: NSViewRepresentable {
 }
 
 final class PureMusicWindow: NSWindow {
+  var onSpacePressed: (() -> Void)?
+  var onEscapePressed: (() -> Bool)?
+
   override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown {
+      let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      if mods.isEmpty && !isEditingText() {
+        if event.keyCode == 49 {
+          onSpacePressed?()
+          return
+        }
+        if event.keyCode == 53, onEscapePressed?() == true {
+          return
+        }
+      } else if mods.isEmpty && event.keyCode == 53 && isEditingText() {
+        makeFirstResponder(nil)
+        _ = onEscapePressed?()
+        return
+      }
+    }
+
     if event.type == .leftMouseDown, let content = contentView {
       let winPt = event.locationInWindow
       if let target = findTitlebarAction(in: content, windowPoint: winPt) {
@@ -233,6 +306,28 @@ final class PureMusicWindow: NSWindow {
       }
     }
     super.sendEvent(event)
+  }
+
+  func focusFirstSearchField() {
+    guard let content = contentView, let tf = findEditableTextField(in: content) else { return }
+    makeFirstResponder(tf)
+  }
+
+  private func isEditingText() -> Bool {
+    guard let responder = firstResponder else { return false }
+    return responder is NSTextView || responder is NSTextField
+  }
+
+  private func findEditableTextField(in view: NSView) -> NSTextField? {
+    if let tf = view as? NSTextField, tf.isEditable, !tf.isHidden {
+      return tf
+    }
+    for sub in view.subviews {
+      if let found = findEditableTextField(in: sub) {
+        return found
+      }
+    }
+    return nil
   }
 
   private func isTextInput(at windowPoint: NSPoint, in content: NSView) -> Bool {

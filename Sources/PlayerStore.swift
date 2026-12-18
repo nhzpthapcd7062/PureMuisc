@@ -1,7 +1,18 @@
 import Foundation
 
 @MainActor
+final class PlaybackClock: ObservableObject {
+  @Published var currentTime: Double = 0
+  @Published var duration: Double = 0
+  @Published var currentLyricIndex: Int = -1
+  @Published var draggingProgress: Double? = nil
+  @Published var isHoveringScrubber: Bool = false
+}
+
+@MainActor
 final class PlayerStore: ObservableObject {
+  let clock = PlaybackClock()
+
   @Published var user: UserProfile?
   @Published var favoriteSongs: [Song] = []
   @Published var searchResults: [Song] = []
@@ -12,8 +23,6 @@ final class PlayerStore: ObservableObject {
   @Published var currentSong: Song?
   @Published var isPlaying: Bool = false
   @Published var isLoadingSong: Bool = false
-  @Published var currentTime: Double = 0
-  @Published var duration: Double = 0
   @Published var volume: Float = 0.8 {
     didSet {
       guard !isApplyingRemote else { return }
@@ -30,7 +39,6 @@ final class PlayerStore: ObservableObject {
   @Published var actualQuality: AudioQuality? = nil
   @Published var statusMessage: String = ""
   @Published var lyrics: [LyricLine] = []
-  @Published var currentLyricIndex: Int = -1
   @Published var isLoadingLyrics: Bool = false
 
   private let ipcClient: IPCSocketClient
@@ -63,23 +71,26 @@ final class PlayerStore: ObservableObject {
     currentSong = s.currentSong
     isPlaying = s.isPlaying
     isLoadingSong = s.isLoadingSong
-    currentTime = s.currentTime
-    duration = s.duration
     volume = s.volume
     playMode = PlayMode(rawValue: s.playMode) ?? .sequence
     quality = AudioQuality(rawValue: s.quality) ?? .higher
     actualQuality = s.actualQuality.flatMap { AudioQuality(rawValue: $0) }
     statusMessage = s.statusMessage
     lyrics = s.lyrics
-    currentLyricIndex = s.currentLyricIndex
     isLoadingLyrics = s.isLoadingLyrics
     isApplyingRemote = false
+
+    clock.currentTime = s.currentTime
+    clock.duration = s.duration
+    clock.currentLyricIndex = s.currentLyricIndex
   }
 
   func applyProgress(currentTime: Double, duration: Double, currentLyricIndex: Int) {
-    self.currentTime = currentTime
-    self.duration = duration
-    self.currentLyricIndex = currentLyricIndex
+    clock.currentTime = currentTime
+    clock.duration = duration
+    if clock.currentLyricIndex != currentLyricIndex {
+      clock.currentLyricIndex = currentLyricIndex
+    }
   }
 
   func completeLogin(ok: Bool) {
@@ -98,8 +109,8 @@ final class PlayerStore: ObservableObject {
     likedIds.contains(songId)
   }
 
-  func play(song: Song, in list: [Song]? = nil) {
-    ipcClient.send(.play(song: song, list: list))
+  func play(song: Song, source: PlaySource? = nil) {
+    ipcClient.send(.play(song: song, source: source))
   }
 
   func togglePlay() {
@@ -115,7 +126,7 @@ final class PlayerStore: ObservableObject {
   }
 
   func seek(to seconds: Double) {
-    currentTime = seconds
+    clock.currentTime = seconds
     ipcClient.send(.seek(seconds: seconds))
   }
 
