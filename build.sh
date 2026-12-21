@@ -34,7 +34,6 @@ swiftc \
   -parse-as-library \
   -framework AppKit \
   -framework SwiftUI \
-  -framework CoreText \
   "$ROOT/Sources/Models.swift" \
   "$ROOT/Sources/AppIcons.swift" \
   "$ROOT/Sources/ImageCache.swift" \
@@ -47,8 +46,6 @@ swiftc \
 cp "$RES/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$RES/tray-icon.png" "$APP/Contents/Resources/tray-icon.png"
 cp "$RES/tray-icon@2x.png" "$APP/Contents/Resources/tray-icon@2x.png"
-cp "$RES/iconfont.ttf" "$APP/Contents/Resources/iconfont.ttf"
-cp "$RES/remixicon.ttf" "$APP/Contents/Resources/remixicon.ttf"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
