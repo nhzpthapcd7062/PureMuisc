@@ -1,13 +1,15 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 @MainActor
 final class ImageCache {
   static let shared = ImageCache()
 
-  private let cache: NSCache<NSURL, NSImage> = {
-    let c = NSCache<NSURL, NSImage>()
-    c.totalCostLimit = 20 * 1024 * 1024 // 20 MB 上限，窗口销毁时清空
+  private let cache: NSCache<NSURL, CGImage> = {
+    let c = NSCache<NSURL, CGImage>()
+    c.totalCostLimit = 8 * 1024 * 1024
+    c.countLimit = 200
     return c
   }()
 
@@ -18,15 +20,15 @@ final class ImageCache {
     return URLSession(configuration: config)
   }()
 
-  private var inFlight: [NSURL: Task<NSImage?, Never>] = [:]
+  private var inFlight: [NSURL: Task<CGImage?, Never>] = [:]
 
   private init() {}
 
-  func image(for url: URL) -> NSImage? {
+  func image(for url: URL) -> CGImage? {
     cache.object(forKey: url as NSURL)
   }
 
-  func load(url: URL) async -> NSImage? {
+  func load(url: URL) async -> CGImage? {
     let key = url as NSURL
     if let cached = cache.object(forKey: key) {
       return cached
@@ -35,22 +37,30 @@ final class ImageCache {
       return await existing.value
     }
     let imgSession = session
-    let task = Task<NSImage?, Never> {
+    let task = Task.detached(priority: .utility) { () -> CGImage? in
       guard let (data, resp) = try? await imgSession.data(from: url),
-            (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-            let img = NSImage(data: data) else {
+            (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else {
         return nil
       }
-      return img
+      return Self.decodeCGImage(from: data)
     }
     inFlight[key] = task
     let img = await task.value
     inFlight.removeValue(forKey: key)
     if let img {
-      let cost = Int(img.size.width * img.size.height * 4)
+      let cost = img.bytesPerRow * img.height
       cache.setObject(img, forKey: key, cost: max(cost, 4096))
     }
     return img
+  }
+
+  private nonisolated static func decodeCGImage(from data: Data) -> CGImage? {
+    guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    let opts: [CFString: Any] = [
+      kCGImageSourceShouldCache: true,
+      kCGImageSourceShouldCacheImmediately: true
+    ]
+    return CGImageSourceCreateImageAtIndex(src, 0, opts as CFDictionary)
   }
 
   func clear() {
@@ -78,6 +88,17 @@ final class CachedCoverNSView: NSView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      loadTask?.cancel()
+      loadTask = nil
+      layer?.contents = nil
+    } else if layer?.contents == nil, let url = currentURL {
+      loadImage(url: url)
+    }
+  }
+
   func configure(url: URL?, cornerRadius: CGFloat) {
     layer?.cornerRadius = cornerRadius
     if currentURL == url { return }
@@ -89,6 +110,10 @@ final class CachedCoverNSView: NSView {
       layer?.contents = nil
       return
     }
+    loadImage(url: url)
+  }
+
+  private func loadImage(url: URL) {
     if let cached = ImageCache.shared.image(for: url) {
       layer?.contents = cached
       return
@@ -96,7 +121,7 @@ final class CachedCoverNSView: NSView {
     layer?.contents = nil
     loadTask = Task { @MainActor [weak self] in
       let img = await ImageCache.shared.load(url: url)
-      guard !Task.isCancelled, let self, self.currentURL == url else { return }
+      guard !Task.isCancelled, let self, self.currentURL == url, self.window != nil else { return }
       self.layer?.contents = img
     }
   }
@@ -118,5 +143,58 @@ struct CachedCoverView: NSViewRepresentable {
 
   func updateNSView(_ nsView: CachedCoverNSView, context: Context) {
     nsView.configure(url: url, cornerRadius: cornerRadius)
+  }
+}
+
+@MainActor
+final class AmbientCoverLoader: ObservableObject {
+  @Published var cgImage: CGImage?
+  private var currentURL: URL?
+  private var task: Task<Void, Never>?
+
+  func load(url: URL?) {
+    guard currentURL != url else { return }
+    currentURL = url
+    task?.cancel()
+    task = nil
+    guard let url else {
+      cgImage = nil
+      return
+    }
+    if let cached = ImageCache.shared.image(for: url) {
+      cgImage = cached
+      return
+    }
+    task = Task { @MainActor [weak self] in
+      let img = await ImageCache.shared.load(url: url)
+      guard !Task.isCancelled, let self, self.currentURL == url else { return }
+      self.cgImage = img
+    }
+  }
+}
+
+struct AmbientCoverBackdrop: View {
+  @ObservedObject var loader: AmbientCoverLoader
+  let url: URL?
+
+  var body: some View {
+    ZStack {
+      Color(nsColor: .windowBackgroundColor)
+      if let img = loader.cgImage {
+        Image(decorative: img, scale: 1.0)
+          .resizable()
+          .scaledToFill()
+          .scaleEffect(1.35)
+          .saturation(1.35)
+          .blur(radius: 72)
+          .opacity(0.32)
+          .animation(.easeInOut(duration: 0.6), value: url)
+      }
+      Rectangle()
+        .fill(.regularMaterial)
+        .opacity(0.78)
+    }
+    .onAppear { loader.load(url: url) }
+    .onChange(of: url) { _, newURL in loader.load(url: newURL) }
   }
 }

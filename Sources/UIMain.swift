@@ -168,6 +168,19 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     win.onSpacePressed = { [weak self] in
       self?.store.togglePlay()
     }
+    win.onSeekDelta = { [weak self] delta in
+      guard let store = self?.store, store.currentSong != nil else { return }
+      let dur = store.clock.duration
+      guard dur > 0 else { return }
+      let target = min(max(0, store.clock.currentTime + delta), dur)
+      store.seek(to: target)
+    }
+    win.onPrevTrack = { [weak self] in
+      self?.store.prev()
+    }
+    win.onNextTrack = { [weak self] in
+      self?.store.next()
+    }
     win.onEscapePressed = { [weak self] in
       guard let ui = self?.uiState else { return false }
       if ui.showQueueDrawer {
@@ -272,17 +285,39 @@ struct TitlebarActionOverlay: NSViewRepresentable {
 final class PureMusicWindow: NSWindow {
   var onSpacePressed: (() -> Void)?
   var onEscapePressed: (() -> Bool)?
+  var onSeekDelta: ((Double) -> Void)?
+  var onPrevTrack: (() -> Void)?
+  var onNextTrack: (() -> Void)?
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown {
-      let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
       if mods.isEmpty && !isEditingText() {
-        if event.keyCode == 49 {
+        switch event.keyCode {
+        case 49:
           onSpacePressed?()
           return
-        }
-        if event.keyCode == 53, onEscapePressed?() == true {
+        case 53:
+          if onEscapePressed?() == true { return }
+        case 123:
+          onSeekDelta?(-5)
           return
+        case 124:
+          onSeekDelta?(5)
+          return
+        default:
+          break
+        }
+      } else if mods == .command && !isEditingText() {
+        switch event.keyCode {
+        case 123:
+          onPrevTrack?()
+          return
+        case 124:
+          onNextTrack?()
+          return
+        default:
+          break
         }
       } else if mods.isEmpty && event.keyCode == 53 && isEditingText() {
         makeFirstResponder(nil)
