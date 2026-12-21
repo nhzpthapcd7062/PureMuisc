@@ -1596,11 +1596,53 @@ private struct LyricScrollView: View {
                     .font(.system(size: active ? (isWide ? 28 : 23) : (isWide ? 22 : 18), weight: active ? .bold : .semibold))
                     .foregroundStyle(
                       active
-                        ? Color.white
+                        ? Color.white.opacity(0.45)
                         : (hovered ? Color.white.opacity(0.86) : Color.white.opacity(idleOpacity))
                     )
-                    .shadow(color: active ? Color.white.opacity(0.22) : .clear, radius: 10)
                     .fixedSize(horizontal: false, vertical: true)
+                    .overlay(alignment: .leading) {
+                      if active {
+                        let nextTime = (line.id + 1 < lyrics.count)
+                          ? lyrics[line.id + 1].time
+                          : max(clock.duration, line.time + 4.0)
+                        let span = max(0.8, nextTime - line.time)
+                        let now = clock.draggingProgress.map { $0 * clock.duration } ?? clock.currentTime
+                        let progress = CGFloat(min(max((now - line.time) / span, 0), 1))
+                        Text(line.text)
+                          .font(.system(size: isWide ? 28 : 23, weight: .bold))
+                          .foregroundStyle(
+                            LinearGradient(
+                              colors: [
+                                Color(red: 0.30, green: 0.93, blue: 0.62),
+                                Color(red: 0.56, green: 0.98, blue: 0.78)
+                              ],
+                              startPoint: .leading,
+                              endPoint: .trailing
+                            )
+                          )
+                          .shadow(color: Color(red: 0.28, green: 0.92, blue: 0.60).opacity(0.38), radius: 10)
+                          .fixedSize(horizontal: false, vertical: true)
+                          .mask(alignment: .leading) {
+                            GeometryReader { textGeo in
+                              let w = textGeo.size.width
+                              let feather: CGFloat = min(18, w * 0.12)
+                              let fillW = (w + feather) * progress
+                              HStack(spacing: 0) {
+                                Color.black
+                                  .frame(width: max(0, fillW - feather))
+                                LinearGradient(
+                                  colors: [.black, .clear],
+                                  startPoint: .leading,
+                                  endPoint: .trailing
+                                )
+                                .frame(width: feather)
+                              }
+                              .animation(clock.draggingProgress == nil ? .linear(duration: 0.52) : nil, value: progress)
+                            }
+                          }
+                          .allowsHitTesting(false)
+                      }
+                    }
                   if !line.translation.isEmpty {
                     Text(line.translation)
                       .font(.system(size: active ? (isWide ? 16 : 14) : (isWide ? 14 : 12.5), weight: .medium))
