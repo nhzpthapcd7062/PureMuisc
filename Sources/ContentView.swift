@@ -171,7 +171,9 @@ struct ContentView: View {
               onToggleSearch: toggleSearchBar,
               onOpenLogin: openLoginSheet
             )
-            Divider().opacity(0.45)
+            Rectangle()
+              .fill(Color.primary.opacity(0.07))
+              .frame(height: 0.5)
             mainListArea
           }
           .opacity(ui.showLyricDrawer ? 0 : 1)
@@ -516,18 +518,24 @@ private struct TopBarView: View {
             .foregroundStyle(ui.selectedTab == .favorites ? Color.red : Color.secondary)
           if !engine.favoriteSongs.isEmpty {
             Text("\(engine.favoriteSongs.count)")
-              .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-              .foregroundStyle(ui.selectedTab == .favorites ? Color.primary.opacity(0.85) : Color.secondary)
+              .font(.system(size: 11, weight: .medium, design: .monospaced))
+              .foregroundStyle(ui.selectedTab == .favorites ? Color.primary.opacity(0.88) : Color.secondary)
           }
         }
-        .padding(.horizontal, 8)
-        .frame(height: 24)
+        .padding(.horizontal, 9)
+        .frame(height: 26)
         .background(
           ui.selectedTab == .favorites
-            ? Color.primary.opacity(0.10)
-            : (hover.control == "top.fav" ? Color.primary.opacity(0.06) : Color.clear)
+            ? Color.primary.opacity(0.09)
+            : (hover.control == "top.fav" ? Color.primary.opacity(0.055) : Color.clear)
         )
         .clipShape(Capsule())
+        .overlay(
+          Capsule().stroke(
+            ui.selectedTab == .favorites ? Color.primary.opacity(0.08) : Color.clear,
+            lineWidth: 0.5
+          )
+        )
       }
       .buttonStyle(PressScaleButtonStyle())
       .onHover { hover.setControl("top.fav", $0) }
@@ -539,11 +547,11 @@ private struct TopBarView: View {
       }
       .help("我喜欢")
 
-      HStack(spacing: 6) {
+      HStack(spacing: 5) {
         Button(action: onToggleSearch) {
           AppIcon(glyph: .search, size: 14.5)
             .foregroundStyle(ui.selectedTab == .search ? Color.primary : Color.secondary)
-            .frame(width: 24, height: 24)
+            .frame(width: 24, height: 26)
         }
         .buttonStyle(.plain)
         .overlay {
@@ -576,23 +584,26 @@ private struct TopBarView: View {
           }
         }
       }
-      .padding(.leading, 2)
-      .padding(.trailing, ui.showSearchBar ? 6 : 2)
-      .frame(width: ui.showSearchBar ? 228 : 28, height: 24, alignment: .leading)
+      .padding(.leading, 3)
+      .padding(.trailing, ui.showSearchBar ? 7 : 3)
+      .frame(width: ui.showSearchBar ? 248 : 30, height: 26, alignment: .leading)
       .background(
         ui.showSearchBar
-          ? Color(nsColor: .controlBackgroundColor).opacity(0.85)
+          ? Color(nsColor: .controlBackgroundColor).opacity(0.88)
           : (ui.selectedTab == .search
-              ? Color.primary.opacity(0.10)
-              : (hover.control == "top.search" ? Color.primary.opacity(0.06) : Color.clear))
+              ? Color.primary.opacity(0.09)
+              : (hover.control == "top.search" ? Color.primary.opacity(0.055) : Color.clear))
       )
       .clipShape(Capsule())
       .overlay(
         Capsule().stroke(
-          ui.showSearchBar ? Color.accentColor.opacity(0.45) : Color.clear,
-          lineWidth: 1
+          ui.showSearchBar
+            ? Color.accentColor.opacity(0.45)
+            : (ui.selectedTab == .search ? Color.primary.opacity(0.08) : Color.clear),
+          lineWidth: ui.showSearchBar ? 1 : 0.5
         )
       )
+      .shadow(color: ui.showSearchBar ? Color.accentColor.opacity(0.10) : .clear, radius: 6, y: 1)
       .onHover { hover.setControl("top.search", $0) }
 
       Spacer(minLength: 8)
@@ -604,8 +615,8 @@ private struct TopBarView: View {
         } label: {
           Image(systemName: "scope")
             .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(.secondary)
-            .frame(width: 28, height: 24)
+            .foregroundStyle(hover.control == "top.locate" ? Color.primary : Color.secondary)
+            .frame(width: 28, height: 26)
             .background(hover.control == "top.locate" ? Color.primary.opacity(0.07) : Color.clear)
             .clipShape(Capsule())
         }
@@ -622,13 +633,16 @@ private struct TopBarView: View {
       Button(action: onOpenLogin) {
         AppIcon(glyph: engine.user == nil ? .user : .userFill, size: 15)
           .foregroundStyle(engine.user == nil ? Color.secondary : Color.green)
-          .frame(width: 28, height: 24)
+          .frame(width: 28, height: 26)
           .background(
             hover.control == "top.user"
               ? Color.primary.opacity(0.10)
               : Color.primary.opacity(0.05)
           )
           .clipShape(Capsule())
+          .overlay(
+            Capsule().stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
+          )
       }
       .buttonStyle(PressScaleButtonStyle())
       .onHover { hover.setControl("top.user", $0) }
@@ -642,8 +656,8 @@ private struct TopBarView: View {
     .animation(.spring(response: 0.24, dampingFraction: 0.86), value: ui.showSearchBar)
     .padding(.leading, 80)
     .padding(.trailing, 12)
-    .padding(.top, 3)
-    .padding(.bottom, 5)
+    .padding(.top, 7)
+    .padding(.bottom, 7)
   }
 }
 
@@ -656,17 +670,22 @@ private struct SongListView: View {
 
   var body: some View {
     GeometryReader { geo in
+      let showAlbum = geo.size.width >= 780
+      let albumColW = max(136, min(geo.size.width * 0.24, 240))
       ScrollViewReader { proxy in
         ScrollView(showsIndicators: false) {
-          LazyVStack(spacing: 2) {
-            ForEach(songs) { song in
+          LazyVStack(spacing: 3) {
+            ForEach(Array(songs.enumerated()), id: \.element.id) { idx, song in
               let isCurrent = engine.currentSong?.id == song.id
               SongRow(
+                index: idx + 1,
                 song: song,
                 isCurrent: isCurrent,
                 isPlaying: isCurrent && engine.isPlaying,
                 isLiked: engine.isLiked(song.id),
                 isHovered: hover.songId == song.id,
+                showAlbumColumn: showAlbum,
+                albumColumnWidth: albumColW,
                 onPlay: {
                   guard !ui.showLyricDrawer else { return }
                   if isCurrent {
@@ -691,18 +710,24 @@ private struct SongListView: View {
               .id(song.id)
             }
           }
-          .padding(.horizontal, 4)
-          .padding(.vertical, 6)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 8)
           .frame(width: geo.size.width)
           .background(HideScrollbarsAnchor())
+        }
+        .onHover { inside in
+          if !inside {
+            hover.songId = nil
+          }
         }
         .scrollIndicators(.hidden)
         .mask(
           LinearGradient(
             stops: [
               .init(color: .clear, location: 0.0),
-              .init(color: .black, location: 0.018),
-              .init(color: .black, location: 1.0)
+              .init(color: .black, location: 0.015),
+              .init(color: .black, location: 0.985),
+              .init(color: .clear, location: 1.0)
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -876,11 +901,18 @@ private struct QueueDrawerView: View {
                 .padding(.trailing, 8)
                 .padding(.vertical, 5)
                 .background(
-                  isCurrent
-                    ? Color.accentColor.opacity(0.11)
-                    : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                  RoundedRectangle(cornerRadius: 8)
+                    .fill(
+                      isCurrent
+                        ? Color.accentColor.opacity(0.11)
+                        : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                    )
+                    .transaction { $0.animation = nil }
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                  RoundedRectangle(cornerRadius: 8)
+                    .stroke(isCurrent ? Color.accentColor.opacity(0.20) : Color.clear, lineWidth: 0.5)
+                )
                 .contentShape(Rectangle())
                 .onHover { hovering in
                   if hovering {
@@ -901,6 +933,11 @@ private struct QueueDrawerView: View {
             }
             .padding(6)
             .background(HideScrollbarsAnchor())
+          }
+          .onHover { inside in
+            if !inside {
+              hover.queueSongId = nil
+            }
           }
           .scrollIndicators(.hidden)
           .mask(
@@ -1000,6 +1037,11 @@ private struct BottomPlayBarView: View {
                 RoundedRectangle(cornerRadius: 8)
                   .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
               )
+              .shadow(
+                color: engine.isPlaying ? Color.black.opacity(0.18) : .clear,
+                radius: 5,
+                y: 2
+              )
 
               VStack(alignment: .leading, spacing: 3) {
                 Text(engine.currentSong?.name ?? "PureMusic")
@@ -1011,7 +1053,13 @@ private struct BottomPlayBarView: View {
                   .lineLimit(1)
               }
             }
-            .contentShape(Rectangle())
+            .padding(.horizontal, 5)
+            .padding(.vertical, 4)
+            .background(
+              RoundedRectangle(cornerRadius: 9)
+                .fill(engine.currentSong != nil && hover.bottomCover ? Color.primary.opacity(0.055) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9))
             .onHover { hovering in
               withAnimation(.easeOut(duration: 0.14)) {
                 hover.bottomCover = hovering
@@ -1624,6 +1672,7 @@ private struct LyricScrollView: View {
 
 private struct EqualizerBarsView: View {
   let isPlaying: Bool
+  var tint: Color = .white
 
   var body: some View {
     if isPlaying {
@@ -1647,9 +1696,9 @@ private struct EqualizerBarsView: View {
 
   private func bars(h0: CGFloat, h1: CGFloat, h2: CGFloat) -> some View {
     HStack(alignment: .bottom, spacing: 2) {
-      Capsule().fill(Color.white).frame(width: 2.5, height: h0)
-      Capsule().fill(Color.white).frame(width: 2.5, height: h1)
-      Capsule().fill(Color.white).frame(width: 2.5, height: h2)
+      Capsule().fill(tint).frame(width: 2.5, height: h0)
+      Capsule().fill(tint).frame(width: 2.5, height: h1)
+      Capsule().fill(tint).frame(width: 2.5, height: h2)
     }
     .frame(height: 14, alignment: .bottom)
     .animation(.easeInOut(duration: 0.15), value: h0)
@@ -1657,98 +1706,125 @@ private struct EqualizerBarsView: View {
 }
 
 private struct SongRow: View, Equatable {
+  let index: Int
   let song: Song
   let isCurrent: Bool
   let isPlaying: Bool
   let isLiked: Bool
   let isHovered: Bool
+  let showAlbumColumn: Bool
+  let albumColumnWidth: CGFloat
   let onPlay: () -> Void
   let onToggleLike: () -> Void
   let onHoverChange: (Bool) -> Void
 
   static func == (lhs: SongRow, rhs: SongRow) -> Bool {
-    lhs.song.id == rhs.song.id
+    lhs.index == rhs.index
+      && lhs.song.id == rhs.song.id
       && lhs.isCurrent == rhs.isCurrent
       && lhs.isPlaying == rhs.isPlaying
       && lhs.isLiked == rhs.isLiked
       && lhs.isHovered == rhs.isHovered
+      && lhs.showAlbumColumn == rhs.showAlbumColumn
+      && lhs.albumColumnWidth == rhs.albumColumnWidth
   }
 
   var body: some View {
     HStack(spacing: 10) {
-      Capsule()
-        .fill(isCurrent ? Color.accentColor : Color.clear)
-        .frame(width: 3, height: isCurrent ? 18 : 0)
-        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isCurrent)
+      ZStack {
+        if isHovered {
+          AppIcon(glyph: (isCurrent && isPlaying) ? .pause : .play, size: 13.5)
+            .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+        } else if isCurrent {
+          EqualizerBarsView(isPlaying: isPlaying, tint: Color.accentColor)
+        } else {
+          Text("\(index)")
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundStyle(.secondary.opacity(0.55))
+        }
+      }
+      .frame(width: 24, height: 24)
+      .transaction { $0.animation = nil }
 
       ZStack {
         Color.primary.opacity(0.06)
-        CachedCoverView(url: song.coverThumbURL, cornerRadius: 6)
-        if isCurrent {
-          Color.black.opacity(0.38)
-          if isHovered {
-            AppIcon(glyph: isPlaying ? .pause : .play, size: 15)
-              .foregroundStyle(.white)
-          } else {
-            EqualizerBarsView(isPlaying: isPlaying)
-          }
-        } else if isHovered {
-          Color.black.opacity(0.36)
-          AppIcon(glyph: .play, size: 15)
-            .foregroundStyle(.white)
-        }
+        CachedCoverView(url: song.coverThumbURL, cornerRadius: 7)
       }
-      .frame(width: 38, height: 38)
-      .clipShape(RoundedRectangle(cornerRadius: 6))
+      .frame(width: 40, height: 40)
+      .clipShape(RoundedRectangle(cornerRadius: 7))
       .overlay(
-        RoundedRectangle(cornerRadius: 6)
-          .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+        RoundedRectangle(cornerRadius: 7)
+          .stroke(
+            isCurrent ? Color.accentColor.opacity(0.32) : Color.primary.opacity(0.08),
+            lineWidth: isCurrent ? 1 : 0.5
+          )
       )
+      .scaleEffect(isHovered ? 1.03 : 1.0)
       .shadow(
-        color: (isCurrent && isPlaying) ? Color.accentColor.opacity(0.26) : Color.clear,
-        radius: 6,
-        y: 2
+        color: (isCurrent && isPlaying)
+          ? Color.accentColor.opacity(0.28)
+          : (isHovered ? Color.black.opacity(0.16) : Color.black.opacity(0.06)),
+        radius: isCurrent ? 7 : (isHovered ? 5 : 2),
+        y: isCurrent ? 2 : 1
       )
+      .animation(.easeOut(duration: 0.14), value: isHovered)
 
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: 2.5) {
         Text(song.name)
-          .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
+          .font(.system(size: 13, weight: isCurrent ? .semibold : .medium))
           .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
           .lineLimit(1)
-        Text("\(song.artist) · \(song.album)")
-          .font(.system(size: 11))
+        Text(showAlbumColumn ? song.artist : "\(song.artist) · \(song.album)")
+          .font(.system(size: 11.5))
           .foregroundStyle(.secondary)
           .lineLimit(1)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
 
-      Spacer(minLength: 8)
+      if showAlbumColumn {
+        Text(song.album)
+          .font(.system(size: 11.5))
+          .foregroundStyle(.secondary.opacity(0.72))
+          .lineLimit(1)
+          .frame(width: albumColumnWidth, alignment: .leading)
+      }
 
-      HStack(spacing: 0) {
+      HStack(spacing: 4) {
         Button(action: onToggleLike) {
-          AppIcon(glyph: isLiked ? .heartFill : .heartLine, size: 16)
-            .foregroundStyle(isLiked ? .red : (isHovered ? .primary.opacity(0.75) : .secondary.opacity(0.7)))
-            .scaleEffect(isLiked ? 1.0 : 0.94)
+          AppIcon(glyph: isLiked ? .heartFill : .heartLine, size: 15.5)
+            .foregroundStyle(isLiked ? .red : .secondary.opacity(0.75))
+            .scaleEffect(isLiked ? 1.0 : 0.92)
             .animation(.spring(response: 0.26, dampingFraction: 0.52), value: isLiked)
-            .frame(width: 28, height: 24)
+            .frame(width: 28, height: 26)
+            .contentShape(Circle())
         }
         .buttonStyle(PressScaleButtonStyle())
+        .opacity((isLiked || isHovered) ? 1.0 : 0.0)
+        .allowsHitTesting(isLiked || isHovered)
+        .transaction { $0.animation = nil }
 
         Text(formatTime(song.durationSec))
-          .font(.system(size: 10.5, design: .monospaced))
-          .foregroundStyle(.secondary.opacity(0.85))
-          .frame(width: 34, alignment: .trailing)
+          .font(.system(size: 11, design: .monospaced))
+          .foregroundStyle(isCurrent ? Color.accentColor.opacity(0.85) : Color.secondary.opacity(0.68))
+          .frame(width: 40, alignment: .trailing)
       }
     }
-    .padding(.leading, 4)
-    .padding(.trailing, 8)
-    .padding(.vertical, 6)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 7)
     .background(
-      isCurrent
-        ? Color.accentColor.opacity(0.11)
-        : (isHovered ? Color.primary.opacity(0.05) : Color.clear)
+      RoundedRectangle(cornerRadius: 9)
+        .fill(
+          isCurrent
+            ? Color.accentColor.opacity(0.10)
+            : (isHovered ? Color.primary.opacity(0.055) : Color.clear)
+        )
+        .transaction { $0.animation = nil }
     )
-    .clipShape(RoundedRectangle(cornerRadius: 8))
-    .contentShape(Rectangle())
+    .overlay(
+      RoundedRectangle(cornerRadius: 9)
+        .stroke(isCurrent ? Color.accentColor.opacity(0.22) : Color.clear, lineWidth: 0.5)
+    )
+    .contentShape(RoundedRectangle(cornerRadius: 9))
     .onHover(perform: onHoverChange)
     .onTapGesture(perform: onPlay)
     .contextMenu {
