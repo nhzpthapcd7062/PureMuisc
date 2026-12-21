@@ -1548,7 +1548,6 @@ private struct LyricScrollView: View {
               .background(hovered ? Color.primary.opacity(0.06) : Color.clear)
               .clipShape(RoundedRectangle(cornerRadius: 8))
               .contentShape(Rectangle())
-              .animation(.easeOut(duration: 0.16), value: hovered)
               .animation(.easeOut(duration: 0.22), value: active)
               .onHover { isHover in
                 if isHover {
@@ -1567,6 +1566,11 @@ private struct LyricScrollView: View {
           }
           .padding(.horizontal, 12)
           .background(HideScrollbarsAnchor())
+        }
+        .onHover { inside in
+          if !inside {
+            hover.lyricId = nil
+          }
         }
         .scrollIndicators(.hidden)
         .mask(
