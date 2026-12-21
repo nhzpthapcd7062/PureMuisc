@@ -13,7 +13,6 @@ final class HoverStore: ObservableObject {
   @Published var lyricId: Int? = nil
   @Published var control: String? = nil
   @Published var bottomCover: Bool = false
-  @Published var lyricCover: Bool = false
 
   func setControl(_ id: String, _ hovering: Bool) {
     if hovering {
@@ -177,10 +176,12 @@ struct ContentView: View {
           }
           .opacity(ui.showLyricDrawer ? 0 : 1)
           .allowsHitTesting(!ui.showLyricDrawer)
+          .disabled(ui.showLyricDrawer)
           .zIndex(0)
 
           if ui.showLyricDrawer {
             lyricDrawer
+              .background(Color.black.opacity(0.001))
               .zIndex(1)
               .transition(.opacity.combined(with: .move(edge: .bottom)))
           }
@@ -303,9 +304,7 @@ struct ContentView: View {
               url: engine.currentSong?.coverLargeURL,
               songId: engine.currentSong?.id,
               size: coverSize,
-              isPlaying: engine.isPlaying,
-              hover: ui.hover,
-              onTogglePlay: { engine.togglePlay() }
+              isPlaying: engine.isPlaying
             )
 
             VStack(spacing: 5) {
@@ -320,29 +319,6 @@ struct ContentView: View {
                 .lineLimit(1)
             }
             .frame(maxWidth: coverSize + 24)
-
-            if let song = engine.currentSong {
-              HStack(spacing: 8) {
-                Button {
-                  engine.toggleLike(song)
-                } label: {
-                  AppIcon(glyph: engine.isLiked(song.id) ? .heartFill : .heartLine, size: 15)
-                    .foregroundStyle(engine.isLiked(song.id) ? Color.red : Color.white.opacity(0.78))
-                    .frame(width: 30, height: 24)
-                    .background(Color.white.opacity(0.11))
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(PressScaleButtonStyle())
-
-                Text((engine.actualQuality ?? engine.quality).label)
-                  .font(.system(size: 10.5, weight: .medium))
-                  .foregroundStyle(.white.opacity(0.72))
-                  .padding(.horizontal, 9)
-                  .frame(height: 24)
-                  .background(Color.white.opacity(0.11))
-                  .clipShape(Capsule())
-              }
-            }
           }
           .frame(width: coverSize + 24)
 
@@ -692,13 +668,17 @@ private struct SongListView: View {
                 isLiked: engine.isLiked(song.id),
                 isHovered: hover.songId == song.id,
                 onPlay: {
+                  guard !ui.showLyricDrawer else { return }
                   if isCurrent {
                     engine.togglePlay()
                   } else {
                     engine.play(song: song, source: source)
                   }
                 },
-                onToggleLike: { engine.toggleLike(song) },
+                onToggleLike: {
+                  guard !ui.showLyricDrawer else { return }
+                  engine.toggleLike(song)
+                },
                 onHoverChange: { hovering in
                   if hovering {
                     hover.songId = song.id
@@ -1149,39 +1129,37 @@ private struct BottomPlayBarView: View {
         Spacer()
 
         HStack(spacing: 8) {
-          if !immersive {
-            Text((engine.actualQuality ?? engine.quality).label)
-              .font(.system(size: 11, weight: .medium))
-              .foregroundStyle(.primary.opacity(0.85))
-              .padding(.horizontal, 7)
-              .padding(.vertical, 2.5)
-              .background(
-                (hover.control == "bar.quality" || ui.showQualityPopover)
-                  ? Color.primary.opacity(0.08)
-                  : Color.clear
-              )
-              .clipShape(RoundedRectangle(cornerRadius: 5))
-              .overlay(
-                RoundedRectangle(cornerRadius: 5)
-                  .stroke(Color.primary.opacity(0.22), lineWidth: 1)
-              )
-              .contentShape(Rectangle())
-              .onTapGesture {
-                ui.showQualityPopover.toggle()
+          Text((engine.actualQuality ?? engine.quality).label)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(immersive ? Color.white.opacity(0.86) : Color.primary.opacity(0.85))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(
+              (hover.control == "bar.quality" || ui.showQualityPopover)
+                ? hoverBg
+                : Color.clear
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+              RoundedRectangle(cornerRadius: 5)
+                .stroke(immersive ? Color.white.opacity(0.28) : Color.primary.opacity(0.22), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+              ui.showQualityPopover.toggle()
+            }
+            .onHover { hovering in
+              hover.setControl("bar.quality", hovering)
+              ui.setQualityHover(hovering)
+            }
+            .overlay(alignment: .bottom) {
+              if ui.showQualityPopover {
+                qualityPopover
+                  .offset(y: -32)
+                  .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
               }
-              .onHover { hovering in
-                hover.setControl("bar.quality", hovering)
-                ui.setQualityHover(hovering)
-              }
-              .overlay(alignment: .bottom) {
-                if ui.showQualityPopover {
-                  qualityPopover
-                    .offset(y: -32)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
-                }
-              }
-              .animation(.easeOut(duration: 0.14), value: ui.showQualityPopover)
-          }
+            }
+            .animation(.easeOut(duration: 0.14), value: ui.showQualityPopover)
 
           Button {
             engine.playMode = engine.playMode.next()
@@ -1211,7 +1189,7 @@ private struct BottomPlayBarView: View {
           }
           .animation(.easeOut(duration: 0.14), value: ui.showPlayModePopover)
 
-          if !immersive, let current = engine.currentSong {
+          if let current = engine.currentSong {
             Button {
               engine.toggleLike(current)
             } label: {
@@ -1837,8 +1815,6 @@ private struct LyricStageCoverView: View {
   let songId: Int?
   let size: CGFloat
   let isPlaying: Bool
-  @ObservedObject var hover: HoverStore
-  let onTogglePlay: () -> Void
 
   var body: some View {
     let radius: CGFloat = size >= 300 ? 18 : 14
@@ -1848,21 +1824,6 @@ private struct LyricStageCoverView: View {
       CachedCoverView(url: url, cornerRadius: radius)
         .id(songId)
         .transition(.opacity)
-      if songId != nil && hover.lyricCover {
-        Color.black.opacity(0.26)
-          .transition(.opacity)
-        ZStack {
-          Circle()
-            .fill(.ultraThinMaterial)
-            .frame(width: 54, height: 54)
-            .overlay(Circle().stroke(Color.white.opacity(0.30), lineWidth: 0.5))
-          AppIcon(glyph: isPlaying ? .pause : .play, size: 24)
-            .foregroundStyle(.white)
-            .offset(x: isPlaying ? 0 : 1.5)
-        }
-        .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
-        .transition(.scale(scale: 0.86).combined(with: .opacity))
-      }
     }
     .frame(width: size, height: size)
     .clipShape(RoundedRectangle(cornerRadius: radius))
@@ -1881,16 +1842,6 @@ private struct LyricStageCoverView: View {
       radius: 6,
       y: 2
     )
-    .contentShape(RoundedRectangle(cornerRadius: radius))
-    .onHover { hovering in
-      withAnimation(.easeOut(duration: 0.16)) {
-        hover.lyricCover = hovering
-      }
-    }
-    .onTapGesture {
-      guard songId != nil else { return }
-      onTogglePlay()
-    }
     .animation(.spring(response: 0.42, dampingFraction: 0.8), value: isPlaying)
     .animation(.easeInOut(duration: 0.28), value: songId)
   }
