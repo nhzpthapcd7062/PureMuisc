@@ -1473,14 +1473,17 @@ private struct PlaybackProgressBarView: View {
             .frame(width: max(0, thumbX), height: trackH)
             .frame(maxHeight: .infinity, alignment: .top)
 
-          if active && clock.duration > 0 {
+          if clock.duration > 0 {
             Circle()
               .fill(Color.white)
               .frame(width: 11, height: 11)
               .shadow(color: .black.opacity(0.32), radius: 3, y: 1)
+              .scaleEffect(active ? 1.0 : 0.01)
+              .opacity(active ? 1.0 : 0.0)
+              .animation(.easeOut(duration: 0.14), value: active)
               .offset(x: min(max(thumbX - 5.5, 0), max(geo.size.width - 11, 0)), y: -3)
               .frame(maxHeight: .infinity, alignment: .top)
-              .transition(.scale.combined(with: .opacity))
+              .allowsHitTesting(false)
           }
 
           if let preview = previewRatio, clock.duration > 0 {
@@ -1496,6 +1499,7 @@ private struct PlaybackProgressBarView: View {
               .overlay(Capsule().stroke(Color.primary.opacity(0.14), lineWidth: 0.5))
               .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
               .position(x: bubbleX, y: -14)
+              .transaction { $0.animation = nil }
               .allowsHitTesting(false)
           }
         }
@@ -1503,15 +1507,13 @@ private struct PlaybackProgressBarView: View {
         .onContinuousHover { phase in
           switch phase {
           case .active(let loc):
-            if !clock.isHoveringScrubber {
-              withAnimation(.easeOut(duration: 0.14)) {
-                clock.isHoveringScrubber = true
-              }
-            }
             clock.hoverProgress = min(max(loc.x / max(geo.size.width, 1), 0), 1)
+            if !clock.isHoveringScrubber {
+              clock.isHoveringScrubber = true
+            }
           case .ended:
             clock.hoverProgress = nil
-            withAnimation(.easeOut(duration: 0.14)) {
+            if clock.isHoveringScrubber {
               clock.isHoveringScrubber = false
             }
           }
