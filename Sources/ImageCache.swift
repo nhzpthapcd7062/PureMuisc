@@ -20,15 +20,26 @@ final class ImageCache {
     return URLSession(configuration: config)
   }()
 
+  private nonisolated static let diskCacheDir: URL = {
+    let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("PureMusic/covers", isDirectory: true)
+    try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    return base
+  }()
+
   private var inFlight: [NSURL: Task<CGImage?, Never>] = [:]
 
-  private init() {}
+  private init() {
+    Task.detached(priority: .background) {
+      Self.pruneDiskCacheIfNeeded()
+    }
+  }
 
   func image(for url: URL) -> CGImage? {
     cache.object(forKey: url as NSURL)
   }
 
-  func load(url: URL) async -> CGImage? {
+  func load(url: URL, maxPixelSize: Int = 240) async -> CGImage? {
     let key = url as NSURL
     if let cached = cache.object(forKey: key) {
       return cached
@@ -38,11 +49,17 @@ final class ImageCache {
     }
     let imgSession = session
     let task = Task.detached(priority: .utility) { () -> CGImage? in
+      let fileURL = Self.diskPath(for: url)
+      if let diskData = try? Data(contentsOf: fileURL),
+         let decoded = Self.decodeCGImage(from: diskData, maxPixelSize: maxPixelSize) {
+        return decoded
+      }
       guard let (data, resp) = try? await imgSession.data(from: url),
             (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else {
         return nil
       }
-      return Self.decodeCGImage(from: data)
+      try? data.write(to: fileURL, options: .atomic)
+      return Self.decodeCGImage(from: data, maxPixelSize: maxPixelSize)
     }
     inFlight[key] = task
     let img = await task.value
@@ -54,19 +71,52 @@ final class ImageCache {
     return img
   }
 
-  private nonisolated static func decodeCGImage(from data: Data) -> CGImage? {
+  private nonisolated static func diskPath(for url: URL) -> URL {
+    // 64-bit FNV-1a hash of URL string for zero-dependency collision-resistant filenames
+    var hash: UInt64 = 14695981039346656037
+    for byte in url.absoluteString.utf8 {
+      hash ^= UInt64(byte)
+      hash &*= 1099511628211
+    }
+    return diskCacheDir.appendingPathComponent(String(hash, radix: 16))
+  }
+
+  private nonisolated static func pruneDiskCacheIfNeeded() {
+    let fm = FileManager.default
+    guard let urls = try? fm.contentsOfDirectory(
+      at: diskCacheDir,
+      includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+      options: .skipsHiddenFiles
+    ), urls.count > 400 else { return }
+
+    let items: [(URL, Date, Int)] = urls.compactMap { u in
+      guard let rv = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else { return nil }
+      return (u, rv.contentModificationDate ?? .distantPast, rv.fileSize ?? 0)
+    }.sorted { $0.1 > $1.1 }
+
+    var totalBytes = 0
+    for (idx, item) in items.enumerated() {
+      totalBytes += item.2
+      if idx >= 350 || totalBytes > 40 * 1024 * 1024 {
+        try? fm.removeItem(at: item.0)
+      }
+    }
+  }
+
+  private nonisolated static func decodeCGImage(from data: Data, maxPixelSize: Int) -> CGImage? {
     guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
     let opts: [CFString: Any] = [
-      kCGImageSourceShouldCache: true,
-      kCGImageSourceShouldCacheImmediately: true
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
     ]
-    return CGImageSourceCreateImageAtIndex(src, 0, opts as CFDictionary)
+    return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+      ?? CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
   }
 
   func clear() {
-    for task in inFlight.values {
-      task.cancel()
-    }
+    for task in inFlight.values { task.cancel() }
     inFlight.removeAll()
     cache.removeAllObjects()
     session.flush(completionHandler: {})
@@ -75,6 +125,7 @@ final class ImageCache {
 
 final class CachedCoverNSView: NSView {
   private var currentURL: URL?
+  private var maxPixelSize: Int = 240
   private var loadTask: Task<Void, Never>?
 
   override init(frame frameRect: NSRect) {
@@ -99,8 +150,9 @@ final class CachedCoverNSView: NSView {
     }
   }
 
-  func configure(url: URL?, cornerRadius: CGFloat) {
+  func configure(url: URL?, cornerRadius: CGFloat, maxPixelSize: Int) {
     layer?.cornerRadius = cornerRadius
+    self.maxPixelSize = maxPixelSize
     if currentURL == url { return }
     currentURL = url
     loadTask?.cancel()
@@ -119,8 +171,9 @@ final class CachedCoverNSView: NSView {
       return
     }
     layer?.contents = nil
+    let px = maxPixelSize
     loadTask = Task { @MainActor [weak self] in
-      let img = await ImageCache.shared.load(url: url)
+      let img = await ImageCache.shared.load(url: url, maxPixelSize: px)
       guard !Task.isCancelled, let self, self.currentURL == url, self.window != nil else { return }
       self.layer?.contents = img
     }
@@ -134,15 +187,16 @@ final class CachedCoverNSView: NSView {
 struct CachedCoverView: NSViewRepresentable {
   let url: URL?
   var cornerRadius: CGFloat = 6
+  var maxPixelSize: Int = 960
 
   func makeNSView(context: Context) -> CachedCoverNSView {
     let v = CachedCoverNSView()
-    v.configure(url: url, cornerRadius: cornerRadius)
+    v.configure(url: url, cornerRadius: cornerRadius, maxPixelSize: maxPixelSize)
     return v
   }
 
   func updateNSView(_ nsView: CachedCoverNSView, context: Context) {
-    nsView.configure(url: url, cornerRadius: cornerRadius)
+    nsView.configure(url: url, cornerRadius: cornerRadius, maxPixelSize: maxPixelSize)
   }
 }
 
@@ -166,7 +220,7 @@ final class AmbientCoverLoader: ObservableObject {
       return
     }
     task = Task { @MainActor [weak self] in
-      let img = await ImageCache.shared.load(url: url)
+      let img = await ImageCache.shared.load(url: url, maxPixelSize: 240)
       guard !Task.isCancelled, let self, self.currentURL == url else { return }
       self.cgImage = img
     }

@@ -1579,7 +1579,6 @@ private struct LyricScrollView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
       let edgePad = max(120, viewportHeight * 0.36)
-      let isBrowsing = hover.lyricId != nil
       ScrollViewReader { proxy in
         ScrollView(showsIndicators: false) {
           LazyVStack(alignment: .leading, spacing: isWide ? 14 : 10) {
@@ -1589,7 +1588,7 @@ private struct LyricScrollView: View {
               let hovered = hover.lyricId == line.id
               let dist = clock.currentLyricIndex >= 0 ? abs(line.id - clock.currentLyricIndex) : 0
               let idleOpacity = max(0.24, 0.48 - Double(max(0, dist - 1)) * 0.06)
-              let blurRadius: CGFloat = (active || isBrowsing || dist <= 1) ? 0 : min(CGFloat(dist - 1) * 0.6, 2.0)
+              let blurRadius: CGFloat = (active || hovered || dist <= 1) ? 0 : min(CGFloat(dist - 1) * 0.6, 2.0)
 
               HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
