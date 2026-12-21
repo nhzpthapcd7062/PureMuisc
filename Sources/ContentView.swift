@@ -1620,7 +1620,6 @@ private struct LyricScrollView: View {
                               endPoint: .trailing
                             )
                           )
-                          .shadow(color: Color(red: 0.28, green: 0.92, blue: 0.60).opacity(0.38), radius: 10)
                           .fixedSize(horizontal: false, vertical: true)
                           .mask(alignment: .leading) {
                             GeometryReader { textGeo in
