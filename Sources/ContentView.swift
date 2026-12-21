@@ -1494,30 +1494,31 @@ private struct LyricScrollView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                   Text(line.text)
-                    .font(.system(size: active ? 19 : 15, weight: active ? .semibold : .regular))
+                    .font(.system(size: active ? 18 : 15.5, weight: active ? .semibold : .regular))
                     .foregroundStyle(
                       active
                         ? Color.primary
-                        : (hovered ? Color.primary.opacity(0.84) : Color.secondary.opacity(0.56))
+                        : (hovered ? Color.primary.opacity(0.86) : Color.secondary.opacity(0.56))
                     )
+                    .fixedSize(horizontal: false, vertical: true)
                   if !line.translation.isEmpty {
                     Text(line.translation)
                       .font(.system(size: active ? 13 : 12))
                       .foregroundStyle(
                         active
                           ? Color.secondary.opacity(0.9)
-                          : (hovered ? Color.secondary.opacity(0.72) : Color.secondary.opacity(0.42))
+                          : (hovered ? Color.secondary.opacity(0.74) : Color.secondary.opacity(0.42))
                       )
+                      .fixedSize(horizontal: false, vertical: true)
                   }
                 }
-                .scaleEffect(active ? 1.0 : 0.96, anchor: .leading)
-                Spacer(minLength: 8)
-                if hovered && !active {
-                  Text(formatTime(line.time))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary.opacity(0.75))
-                    .transition(.opacity)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text(formatTime(line.time))
+                  .font(.system(size: 10.5, design: .monospaced))
+                  .foregroundStyle(.secondary.opacity(0.75))
+                  .frame(width: 38, alignment: .trailing)
+                  .opacity(hovered && !active ? 1 : 0)
               }
               .padding(.leading, 6)
               .padding(.trailing, 10)
@@ -1525,7 +1526,8 @@ private struct LyricScrollView: View {
               .background(hovered ? Color.primary.opacity(0.06) : Color.clear)
               .clipShape(RoundedRectangle(cornerRadius: 8))
               .contentShape(Rectangle())
-              .animation(.spring(response: 0.30, dampingFraction: 0.85), value: active)
+              .animation(.easeOut(duration: 0.16), value: hovered)
+              .animation(.easeOut(duration: 0.22), value: active)
               .onHover { isHover in
                 if isHover {
                   hover.lyricId = line.id
