@@ -52,6 +52,7 @@ final class ContentUIState: ObservableObject {
   @Published var loginError: String = ""
   @Published var isLoggingIn: Bool = false
   @Published var queueLocateTrigger: Int = 0
+  @Published var listLocateTrigger: Int = 0
   private var volumeHoverTask: Task<Void, Never>?
   private var qualityHoverTask: Task<Void, Never>?
   private var playModeHoverTask: Task<Void, Never>?
@@ -214,6 +215,7 @@ struct ContentView: View {
           songs: displayedSongs,
           source: ui.selectedTab == .favorites ? .favorites : .search,
           engine: engine,
+          ui: ui,
           hover: ui.hover
         )
       }
@@ -265,20 +267,23 @@ struct ContentView: View {
               Color.primary.opacity(0.08)
               AppIcon(glyph: .music, size: 48).foregroundStyle(.secondary.opacity(0.45))
               CachedCoverView(url: engine.currentSong?.coverLargeURL, cornerRadius: 14)
+                .id(engine.currentSong?.id)
+                .transition(.opacity)
             }
             .frame(width: 232, height: 232)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(
               RoundedRectangle(cornerRadius: 14)
-                .stroke(Color.white.opacity(0.16), lineWidth: 0.5)
+                .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
             )
             .scaleEffect(engine.isPlaying ? 1.0 : 0.93)
             .shadow(
-              color: .black.opacity(engine.isPlaying ? 0.30 : 0.14),
-              radius: engine.isPlaying ? 26 : 10,
+              color: .black.opacity(engine.isPlaying ? 0.32 : 0.14),
+              radius: engine.isPlaying ? 28 : 10,
               y: engine.isPlaying ? 12 : 4
             )
             .animation(.spring(response: 0.42, dampingFraction: 0.8), value: engine.isPlaying)
+            .animation(.easeInOut(duration: 0.28), value: engine.currentSong?.id)
 
             VStack(spacing: 4) {
               Text(engine.currentSong?.name ?? "")
@@ -291,6 +296,29 @@ struct ContentView: View {
                 .lineLimit(1)
             }
             .padding(.horizontal, 8)
+
+            if let song = engine.currentSong {
+              HStack(spacing: 8) {
+                Button {
+                  engine.toggleLike(song)
+                } label: {
+                  AppIcon(glyph: engine.isLiked(song.id) ? .heartFill : .heartLine, size: 15)
+                    .foregroundStyle(engine.isLiked(song.id) ? Color.red : Color.primary.opacity(0.75))
+                    .frame(width: 28, height: 24)
+                    .background(Color.primary.opacity(0.07))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(PressScaleButtonStyle())
+
+                Text((engine.actualQuality ?? engine.quality).label)
+                  .font(.system(size: 10.5, weight: .medium))
+                  .foregroundStyle(.secondary)
+                  .padding(.horizontal, 8)
+                  .frame(height: 24)
+                  .background(Color.primary.opacity(0.07))
+                  .clipShape(Capsule())
+              }
+            }
           }
           .frame(width: 280)
           .padding(12)
@@ -535,6 +563,28 @@ private struct TopBarView: View {
       )
       .onHover { hover.setControl("top.search", $0) }
 
+      if let currentId = engine.currentSong?.id,
+         (ui.selectedTab == .favorites ? engine.favoriteSongs : engine.searchResults).contains(where: { $0.id == currentId }) {
+        Button {
+          ui.listLocateTrigger += 1
+        } label: {
+          Image(systemName: "scope")
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 28, height: 24)
+            .background(hover.control == "top.locate" ? Color.primary.opacity(0.07) : Color.clear)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(PressScaleButtonStyle())
+        .onHover { hover.setControl("top.locate", $0) }
+        .overlay {
+          TitlebarActionOverlay(isEnabled: !ui.showLyricDrawer) {
+            ui.listLocateTrigger += 1
+          }
+        }
+        .help("定位当前曲目")
+      }
+
       Button {
         ui.selectedTab = .favorites
         ui.showSearchBar = false
@@ -615,46 +665,68 @@ private struct SongListView: View {
   let songs: [Song]
   let source: PlaySource
   @ObservedObject var engine: PlayerStore
+  @ObservedObject var ui: ContentUIState
   @ObservedObject var hover: HoverStore
 
   var body: some View {
     GeometryReader { geo in
-      ScrollView(showsIndicators: false) {
-        LazyVStack(spacing: 2) {
-          ForEach(songs) { song in
-            let isCurrent = engine.currentSong?.id == song.id
-            SongRow(
-              song: song,
-              isCurrent: isCurrent,
-              isPlaying: isCurrent && engine.isPlaying,
-              isLiked: engine.isLiked(song.id),
-              isHovered: hover.songId == song.id,
-              onPlay: {
-                if isCurrent {
-                  engine.togglePlay()
-                } else {
-                  engine.play(song: song, source: source)
+      ScrollViewReader { proxy in
+        ScrollView(showsIndicators: false) {
+          LazyVStack(spacing: 2) {
+            ForEach(songs) { song in
+              let isCurrent = engine.currentSong?.id == song.id
+              SongRow(
+                song: song,
+                isCurrent: isCurrent,
+                isPlaying: isCurrent && engine.isPlaying,
+                isLiked: engine.isLiked(song.id),
+                isHovered: hover.songId == song.id,
+                onPlay: {
+                  if isCurrent {
+                    engine.togglePlay()
+                  } else {
+                    engine.play(song: song, source: source)
+                  }
+                },
+                onToggleLike: { engine.toggleLike(song) },
+                onHoverChange: { hovering in
+                  if hovering {
+                    hover.songId = song.id
+                  } else if hover.songId == song.id {
+                    hover.songId = nil
+                  }
                 }
-              },
-              onToggleLike: { engine.toggleLike(song) },
-              onHoverChange: { hovering in
-                if hovering {
-                  hover.songId = song.id
-                } else if hover.songId == song.id {
-                  hover.songId = nil
-                }
-              }
-            )
-            .equatable()
+              )
+              .equatable()
+              .id(song.id)
+            }
+          }
+          .padding(.horizontal, 4)
+          .padding(.vertical, 6)
+          .frame(width: geo.size.width)
+          .background(HideScrollbarsAnchor())
+        }
+        .scrollIndicators(.hidden)
+        .mask(
+          LinearGradient(
+            stops: [
+              .init(color: .clear, location: 0.0),
+              .init(color: .black, location: 0.018),
+              .init(color: .black, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+          )
+        )
+        .clipped()
+        .onChange(of: ui.listLocateTrigger) { _, _ in
+          if let currentId = engine.currentSong?.id {
+            withAnimation(.easeOut(duration: 0.28)) {
+              proxy.scrollTo(currentId, anchor: .center)
+            }
           }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 6)
-        .frame(width: geo.size.width)
-        .background(HideScrollbarsAnchor())
       }
-      .scrollIndicators(.hidden)
-      .clipped()
     }
   }
 }
@@ -896,6 +968,8 @@ private struct BottomPlayBarView: View {
             Color.primary.opacity(0.08)
             AppIcon(glyph: .music, size: 18).foregroundStyle(.secondary)
             CachedCoverView(url: engine.currentSong?.coverThumbURL, cornerRadius: 8)
+              .id(engine.currentSong?.id)
+              .transition(.opacity)
             if engine.currentSong != nil && hover.bottomCover {
               Color.black.opacity(0.42)
               Image(systemName: ui.showLyricDrawer ? "chevron.down" : "chevron.up")
@@ -904,6 +978,7 @@ private struct BottomPlayBarView: View {
                 .transition(.opacity)
             }
           }
+          .animation(.easeInOut(duration: 0.22), value: engine.currentSong?.id)
           .frame(width: 44, height: 44)
           .clipShape(RoundedRectangle(cornerRadius: 8))
           .overlay(
@@ -1173,6 +1248,7 @@ private struct BottomPlayBarView: View {
     VStack(spacing: 2) {
       ForEach(Array(AudioQuality.allCases.reversed())) { q in
         let selected = engine.quality == q
+        let hovered = hover.control == "pop.q.\(q.rawValue)"
         Button {
           engine.setQuality(q)
           ui.showQualityPopover = false
@@ -1182,11 +1258,16 @@ private struct BottomPlayBarView: View {
             .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.85))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5)
-            .background(selected ? Color.accentColor.opacity(0.14) : Color.clear)
+            .background(
+              selected
+                ? Color.accentColor.opacity(0.14)
+                : (hovered ? Color.primary.opacity(0.08) : Color.clear)
+            )
             .clipShape(RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
+        .onHover { hover.setControl("pop.q.\(q.rawValue)", $0) }
       }
     }
     .padding(5)
@@ -1205,6 +1286,7 @@ private struct BottomPlayBarView: View {
     VStack(spacing: 2) {
       ForEach(PlayMode.allCases, id: \.self) { mode in
         let selected = engine.playMode == mode
+        let hovered = hover.control == "pop.m.\(mode.rawValue)"
         Button {
           engine.playMode = mode
           ui.showPlayModePopover = false
@@ -1218,11 +1300,16 @@ private struct BottomPlayBarView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 8)
           .padding(.vertical, 5)
-          .background(selected ? Color.accentColor.opacity(0.14) : Color.clear)
+          .background(
+            selected
+              ? Color.accentColor.opacity(0.14)
+              : (hovered ? Color.primary.opacity(0.08) : Color.clear)
+          )
           .clipShape(RoundedRectangle(cornerRadius: 7))
           .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressScaleButtonStyle())
+        .onHover { hover.setControl("pop.m.\(mode.rawValue)", $0) }
       }
     }
     .padding(5)
@@ -1258,6 +1345,7 @@ private struct PlaybackProgressBarView: View {
         let active = clock.isHoveringScrubber || clock.draggingProgress != nil
         let trackH: CGFloat = active ? 5 : 3
         let thumbX = geo.size.width * displayedProgress
+        let previewRatio = clock.draggingProgress ?? clock.hoverProgress
 
         ZStack(alignment: .leading) {
           Color.clear
@@ -1267,6 +1355,13 @@ private struct PlaybackProgressBarView: View {
             .fill(Color.primary.opacity(0.10))
             .frame(height: trackH)
             .frame(maxHeight: .infinity, alignment: .top)
+
+          if let hoverP = clock.hoverProgress, clock.draggingProgress == nil, clock.duration > 0 {
+            Rectangle()
+              .fill(Color.primary.opacity(0.16))
+              .frame(width: max(0, geo.size.width * hoverP), height: trackH)
+              .frame(maxHeight: .infinity, alignment: .top)
+          }
 
           Rectangle()
             .fill(Color.accentColor)
@@ -1283,9 +1378,10 @@ private struct PlaybackProgressBarView: View {
               .transition(.scale.combined(with: .opacity))
           }
 
-          if let drag = clock.draggingProgress, clock.duration > 0 {
-            let bubbleX = min(max(thumbX, 28), max(geo.size.width - 28, 28))
-            Text(formatTime(drag * clock.duration))
+          if let preview = previewRatio, clock.duration > 0 {
+            let px = geo.size.width * preview
+            let bubbleX = min(max(px, 28), max(geo.size.width - 28, 28))
+            Text(formatTime(preview * clock.duration))
               .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
               .foregroundStyle(.primary)
               .padding(.horizontal, 7)
@@ -1299,9 +1395,20 @@ private struct PlaybackProgressBarView: View {
           }
         }
         .contentShape(Rectangle())
-        .onHover { hovering in
-          withAnimation(.easeOut(duration: 0.14)) {
-            clock.isHoveringScrubber = hovering
+        .onContinuousHover { phase in
+          switch phase {
+          case .active(let loc):
+            if !clock.isHoveringScrubber {
+              withAnimation(.easeOut(duration: 0.14)) {
+                clock.isHoveringScrubber = true
+              }
+            }
+            clock.hoverProgress = min(max(loc.x / max(geo.size.width, 1), 0), 1)
+          case .ended:
+            clock.hoverProgress = nil
+            withAnimation(.easeOut(duration: 0.14)) {
+              clock.isHoveringScrubber = false
+            }
           }
         }
         .gesture(
@@ -1361,6 +1468,10 @@ private struct LyricScrollView: View {
               let active = line.id == clock.currentLyricIndex
               let hovered = hover.lyricId == line.id
               HStack(alignment: .center, spacing: 8) {
+                Capsule()
+                  .fill(active ? Color.accentColor : Color.clear)
+                  .frame(width: 3, height: active ? 18 : 0)
+
                 VStack(alignment: .leading, spacing: 3) {
                   Text(line.text)
                     .font(.system(size: active ? 19 : 15, weight: active ? .semibold : .regular))
@@ -1379,6 +1490,7 @@ private struct LyricScrollView: View {
                       )
                   }
                 }
+                .scaleEffect(active ? 1.0 : 0.96, anchor: .leading)
                 Spacer(minLength: 8)
                 if hovered && !active {
                   Text(formatTime(line.time))
@@ -1387,12 +1499,13 @@ private struct LyricScrollView: View {
                     .transition(.opacity)
                 }
               }
-              .padding(.horizontal, 10)
+              .padding(.leading, 6)
+              .padding(.trailing, 10)
               .padding(.vertical, 6)
               .background(hovered ? Color.primary.opacity(0.06) : Color.clear)
               .clipShape(RoundedRectangle(cornerRadius: 8))
               .contentShape(Rectangle())
-              .animation(.easeOut(duration: 0.2), value: active)
+              .animation(.spring(response: 0.30, dampingFraction: 0.85), value: active)
               .onHover { isHover in
                 if isHover {
                   hover.lyricId = line.id
@@ -1401,6 +1514,7 @@ private struct LyricScrollView: View {
                 }
               }
               .onTapGesture {
+                hover.lyricId = nil
                 onSeek(line.time)
               }
               .id(line.id)
@@ -1424,7 +1538,7 @@ private struct LyricScrollView: View {
           )
         )
         .onChange(of: clock.currentLyricIndex) { _, newIdx in
-          guard newIdx >= 0 else { return }
+          guard newIdx >= 0, hover.lyricId == nil else { return }
           withAnimation(.easeOut(duration: 0.28)) {
             proxy.scrollTo(newIdx, anchor: .center)
           }

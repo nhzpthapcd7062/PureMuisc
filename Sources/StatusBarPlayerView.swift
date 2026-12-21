@@ -11,6 +11,7 @@ final class StatusBarPlayerView: NSView {
   var onWidthChanged: ((CGFloat) -> Void)?
 
   private let lyricClipView = NSView()
+  private let lyricEdgeMaskLayer = CAGradientLayer()
   private let lyricContentLayer = CALayer()
   private let lyricBaseLayer = CATextLayer()
   private let lyricHighlightLayer = CATextLayer()
@@ -71,6 +72,15 @@ final class StatusBarPlayerView: NSView {
   private func setupViews() {
     lyricClipView.wantsLayer = true
     lyricClipView.layer?.masksToBounds = true
+    lyricEdgeMaskLayer.startPoint = CGPoint(x: 0, y: 0.5)
+    lyricEdgeMaskLayer.endPoint = CGPoint(x: 1, y: 0.5)
+    lyricEdgeMaskLayer.colors = [
+      NSColor.clear.cgColor,
+      NSColor.black.cgColor,
+      NSColor.black.cgColor,
+      NSColor.clear.cgColor
+    ]
+    lyricEdgeMaskLayer.locations = [0.0, 0.09, 0.91, 1.0]
     addSubview(lyricClipView)
 
     lyricContentLayer.anchorPoint = CGPoint(x: 0, y: 0)
@@ -228,6 +238,8 @@ final class StatusBarPlayerView: NSView {
     lyricHighlightLayer.contentsScale = scale
     lyricBaseLayer.alignmentMode = overflows ? .left : .center
     lyricHighlightLayer.alignmentMode = overflows ? .left : .center
+    lyricEdgeMaskLayer.frame = CGRect(x: 0, y: 0, width: clipW, height: h)
+    lyricClipView.layer?.mask = overflows ? lyricEdgeMaskLayer : nil
     lyricContentLayer.position = CGPoint(x: 0, y: 0)
     lyricContentLayer.bounds = CGRect(x: 0, y: 0, width: contentW, height: h)
     lyricBaseLayer.frame = CGRect(x: 0, y: textY, width: contentW, height: textH)
@@ -321,13 +333,15 @@ final class StatusBarPlayerView: NSView {
 
   private func updateSlotHighlights() {
     for (idx, iv) in controlViews.enumerated() {
-      if pressedSlot == idx {
-        iv.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.28).cgColor
-      } else if hoveredSlot == idx {
-        iv.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
-      } else {
-        iv.layer?.backgroundColor = NSColor.clear.cgColor
-      }
+      let isPressed = pressedSlot == idx
+      let isHovered = hoveredSlot == idx
+      iv.layer?.backgroundColor = isPressed
+        ? NSColor.labelColor.withAlphaComponent(0.28).cgColor
+        : (isHovered ? NSColor.labelColor.withAlphaComponent(0.14).cgColor : NSColor.clear.cgColor)
+      iv.layer?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+      let b = iv.frame
+      iv.layer?.position = CGPoint(x: b.midX, y: b.midY)
+      iv.layer?.transform = isPressed ? CATransform3DMakeScale(0.86, 0.86, 1) : CATransform3DIdentity
     }
   }
 

@@ -6,6 +6,7 @@ final class PlaybackClock: ObservableObject {
   @Published var duration: Double = 0
   @Published var currentLyricIndex: Int = -1
   @Published var draggingProgress: Double? = nil
+  @Published var hoverProgress: Double? = nil
   @Published var isHoveringScrubber: Bool = false
 }
 

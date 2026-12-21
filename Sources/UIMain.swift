@@ -181,6 +181,10 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     win.onNextTrack = { [weak self] in
       self?.store.next()
     }
+    win.onVolumeDelta = { [weak self] delta in
+      guard let store = self?.store else { return }
+      store.volume = min(max(store.volume + delta, 0), 1)
+    }
     win.onEscapePressed = { [weak self] in
       guard let ui = self?.uiState else { return false }
       if ui.showQueueDrawer {
@@ -202,6 +206,7 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     win.titlebarAppearsTransparent = true
     win.isMovableByWindowBackground = false
     win.center()
+    win.setFrameAutosaveName("PureMusicMainWindow")
     win.isReleasedWhenClosed = false
     win.delegate = self
     win.contentViewController = hosting
@@ -288,6 +293,7 @@ final class PureMusicWindow: NSWindow {
   var onSeekDelta: ((Double) -> Void)?
   var onPrevTrack: (() -> Void)?
   var onNextTrack: (() -> Void)?
+  var onVolumeDelta: ((Float) -> Void)?
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .keyDown {
@@ -304,6 +310,12 @@ final class PureMusicWindow: NSWindow {
           return
         case 124:
           onSeekDelta?(5)
+          return
+        case 125:
+          onVolumeDelta?(-0.05)
+          return
+        case 126:
+          onVolumeDelta?(0.05)
           return
         default:
           break
