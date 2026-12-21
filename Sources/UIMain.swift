@@ -169,11 +169,15 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       self?.store.togglePlay()
     }
     win.onSeekDelta = { [weak self] delta in
-      guard let store = self?.store, store.currentSong != nil else { return }
-      let dur = store.clock.duration
+      guard let self, self.store.currentSong != nil else { return }
+      let dur = self.store.clock.duration
       guard dur > 0 else { return }
-      let target = min(max(0, store.clock.currentTime + delta), dur)
-      store.seek(to: target)
+      let target = min(max(0, self.store.clock.currentTime + delta), dur)
+      self.store.seek(to: target)
+      self.uiState.showHUD(
+        icon: delta > 0 ? "goforward.5" : "gobackward.5",
+        label: formatTime(target)
+      )
     }
     win.onPrevTrack = { [weak self] in
       self?.store.prev()
@@ -182,8 +186,11 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       self?.store.next()
     }
     win.onVolumeDelta = { [weak self] delta in
-      guard let store = self?.store else { return }
-      store.volume = min(max(store.volume + delta, 0), 1)
+      guard let self else { return }
+      let next = min(max(self.store.volume + delta, 0), 1)
+      self.store.volume = next
+      let icon = next == 0 ? "speaker.slash.fill" : (next < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
+      self.uiState.showHUD(icon: icon, progress: Double(next))
     }
     win.onEscapePressed = { [weak self] in
       guard let ui = self?.uiState else { return false }

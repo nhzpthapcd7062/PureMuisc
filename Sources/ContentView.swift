@@ -13,6 +13,7 @@ final class HoverStore: ObservableObject {
   @Published var lyricId: Int? = nil
   @Published var control: String? = nil
   @Published var bottomCover: Bool = false
+  @Published var lyricCover: Bool = false
 
   func setControl(_ id: String, _ hovering: Bool) {
     if hovering {
@@ -53,9 +54,29 @@ final class ContentUIState: ObservableObject {
   @Published var isLoggingIn: Bool = false
   @Published var queueLocateTrigger: Int = 0
   @Published var listLocateTrigger: Int = 0
+  @Published var hudIcon: String? = nil
+  @Published var hudProgress: Double? = nil
+  @Published var hudLabel: String? = nil
   private var volumeHoverTask: Task<Void, Never>?
   private var qualityHoverTask: Task<Void, Never>?
   private var playModeHoverTask: Task<Void, Never>?
+  private var hudDismissTask: Task<Void, Never>?
+
+  func showHUD(icon: String, progress: Double? = nil, label: String? = nil) {
+    hudDismissTask?.cancel()
+    hudIcon = icon
+    hudProgress = progress
+    hudLabel = label
+    hudDismissTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 850_000_000)
+      guard !Task.isCancelled else { return }
+      withAnimation(.easeOut(duration: 0.22)) {
+        self?.hudIcon = nil
+        self?.hudProgress = nil
+        self?.hudLabel = nil
+      }
+    }
+  }
 
   func setVolumeHover(_ hovering: Bool) {
     volumeHoverTask?.cancel()
@@ -168,7 +189,16 @@ struct ContentView: View {
         BottomPlayBarView(engine: engine, ui: ui, hover: ui.hover)
           .zIndex(10)
       }
+
+      if let icon = ui.hudIcon {
+        ActionHUDView(icon: icon, progress: ui.hudProgress, label: ui.hudLabel)
+          .padding(.bottom, 84)
+          .transition(.opacity.combined(with: .scale(scale: 0.90)))
+          .zIndex(20)
+          .allowsHitTesting(false)
+      }
     }
+    .animation(.spring(response: 0.24, dampingFraction: 0.85), value: ui.hudIcon)
     .ignoresSafeArea(.container, edges: .top)
     .frame(minWidth: 760, minHeight: 520)
     .sheet(isPresented: $ui.showLoginSheet) {
@@ -263,27 +293,13 @@ struct ContentView: View {
 
         HStack(spacing: 12) {
           VStack(spacing: 12) {
-            ZStack {
-              Color.primary.opacity(0.08)
-              AppIcon(glyph: .music, size: 48).foregroundStyle(.secondary.opacity(0.45))
-              CachedCoverView(url: engine.currentSong?.coverLargeURL, cornerRadius: 14)
-                .id(engine.currentSong?.id)
-                .transition(.opacity)
-            }
-            .frame(width: 232, height: 232)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(
-              RoundedRectangle(cornerRadius: 14)
-                .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+            LyricStageCoverView(
+              url: engine.currentSong?.coverLargeURL,
+              songId: engine.currentSong?.id,
+              isPlaying: engine.isPlaying,
+              hover: ui.hover,
+              onTogglePlay: { engine.togglePlay() }
             )
-            .scaleEffect(engine.isPlaying ? 1.0 : 0.93)
-            .shadow(
-              color: .black.opacity(engine.isPlaying ? 0.32 : 0.14),
-              radius: engine.isPlaying ? 28 : 10,
-              y: engine.isPlaying ? 12 : 4
-            )
-            .animation(.spring(response: 0.42, dampingFraction: 0.8), value: engine.isPlaying)
-            .animation(.easeInOut(duration: 0.28), value: engine.currentSong?.id)
 
             VStack(spacing: 4) {
               Text(engine.currentSong?.name ?? "")
@@ -767,7 +783,9 @@ private struct QueueDrawerView: View {
         }
         if !engine.queue.isEmpty {
           Button {
-            engine.clearQueue()
+            withAnimation(.easeOut(duration: 0.2)) {
+              engine.clearQueue()
+            }
           } label: {
             AppIcon(glyph: .delete, size: 14)
               .foregroundStyle(.secondary)
@@ -819,7 +837,8 @@ private struct QueueDrawerView: View {
                 HStack(spacing: 8) {
                   Capsule()
                     .fill(isCurrent ? Color.accentColor : Color.clear)
-                    .frame(width: 3, height: 16)
+                    .frame(width: 3, height: isCurrent ? 16 : 0)
+                    .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isCurrent)
 
                   ZStack {
                     Color.primary.opacity(0.07)
@@ -860,7 +879,9 @@ private struct QueueDrawerView: View {
 
                   if isHovered {
                     Button {
-                      engine.removeFromQueue(song: song)
+                      withAnimation(.easeOut(duration: 0.2)) {
+                        engine.removeFromQueue(song: song)
+                      }
                     } label: {
                       AppIcon(glyph: .close, size: 12)
                         .foregroundStyle(.secondary)
@@ -1609,7 +1630,8 @@ private struct SongRow: View, Equatable {
     HStack(spacing: 10) {
       Capsule()
         .fill(isCurrent ? Color.accentColor : Color.clear)
-        .frame(width: 3, height: 18)
+        .frame(width: 3, height: isCurrent ? 18 : 0)
+        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isCurrent)
 
       ZStack {
         Color.primary.opacity(0.06)
@@ -1634,6 +1656,11 @@ private struct SongRow: View, Equatable {
         RoundedRectangle(cornerRadius: 6)
           .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
       )
+      .shadow(
+        color: (isCurrent && isPlaying) ? Color.accentColor.opacity(0.26) : Color.clear,
+        radius: 6,
+        y: 2
+      )
 
       VStack(alignment: .leading, spacing: 2) {
         Text(song.name)
@@ -1652,6 +1679,8 @@ private struct SongRow: View, Equatable {
         Button(action: onToggleLike) {
           AppIcon(glyph: isLiked ? .heartFill : .heartLine, size: 16)
             .foregroundStyle(isLiked ? .red : (isHovered ? .primary.opacity(0.75) : .secondary.opacity(0.7)))
+            .scaleEffect(isLiked ? 1.0 : 0.94)
+            .animation(.spring(response: 0.26, dampingFraction: 0.52), value: isLiked)
             .frame(width: 28, height: 24)
         }
         .buttonStyle(PressScaleButtonStyle())
@@ -1674,6 +1703,15 @@ private struct SongRow: View, Equatable {
     .contentShape(Rectangle())
     .onHover(perform: onHoverChange)
     .onTapGesture(perform: onPlay)
+    .contextMenu {
+      Button(isCurrent && isPlaying ? "暂停" : "播放") { onPlay() }
+      Button(isLiked ? "取消喜欢" : "喜欢") { onToggleLike() }
+      Divider()
+      Button("拷贝歌名") {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("\(song.name) - \(song.artist)", forType: .string)
+      }
+    }
   }
 }
 
@@ -1721,6 +1759,98 @@ private final class HideScrollbarsNSView: NSView {
       }
       cur = v.superview
     }
+  }
+}
+
+private struct LyricStageCoverView: View {
+  let url: URL?
+  let songId: Int?
+  let isPlaying: Bool
+  @ObservedObject var hover: HoverStore
+  let onTogglePlay: () -> Void
+
+  var body: some View {
+    ZStack {
+      Color.primary.opacity(0.08)
+      AppIcon(glyph: .music, size: 48).foregroundStyle(.secondary.opacity(0.45))
+      CachedCoverView(url: url, cornerRadius: 14)
+        .id(songId)
+        .transition(.opacity)
+      if songId != nil && hover.lyricCover {
+        Color.black.opacity(0.26)
+          .transition(.opacity)
+        ZStack {
+          Circle()
+            .fill(.ultraThinMaterial)
+            .frame(width: 48, height: 48)
+            .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 0.5))
+          AppIcon(glyph: isPlaying ? .pause : .play, size: 22)
+            .foregroundStyle(.white)
+            .offset(x: isPlaying ? 0 : 1.5)
+        }
+        .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+        .transition(.scale(scale: 0.85).combined(with: .opacity))
+      }
+    }
+    .frame(width: 232, height: 232)
+    .clipShape(RoundedRectangle(cornerRadius: 14))
+    .overlay(
+      RoundedRectangle(cornerRadius: 14)
+        .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+    )
+    .scaleEffect(isPlaying ? 1.0 : 0.93)
+    .shadow(
+      color: .black.opacity(isPlaying ? 0.32 : 0.14),
+      radius: isPlaying ? 28 : 10,
+      y: isPlaying ? 12 : 4
+    )
+    .contentShape(RoundedRectangle(cornerRadius: 14))
+    .onHover { hovering in
+      withAnimation(.easeOut(duration: 0.16)) {
+        hover.lyricCover = hovering
+      }
+    }
+    .onTapGesture {
+      guard songId != nil else { return }
+      onTogglePlay()
+    }
+    .animation(.spring(response: 0.42, dampingFraction: 0.8), value: isPlaying)
+    .animation(.easeInOut(duration: 0.28), value: songId)
+  }
+}
+
+private struct ActionHUDView: View {
+  let icon: String
+  let progress: Double?
+  let label: String?
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: icon)
+        .font(.system(size: 13.5, weight: .semibold))
+        .foregroundStyle(.primary)
+      if let progress {
+        ZStack(alignment: .leading) {
+          Capsule()
+            .fill(Color.primary.opacity(0.16))
+            .frame(width: 72, height: 4)
+          Capsule()
+            .fill(Color.accentColor)
+            .frame(width: max(0, 72 * CGFloat(min(max(progress, 0), 1))), height: 4)
+        }
+        .animation(.easeOut(duration: 0.12), value: progress)
+      } else if let label {
+        Text(label)
+          .font(.system(size: 12, weight: .semibold, design: .monospaced))
+          .foregroundStyle(.primary)
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .background(.ultraThickMaterial)
+    .clipShape(Capsule())
+    .overlay(Capsule().stroke(Color.primary.opacity(0.14), lineWidth: 0.5))
+    .shadow(color: .black.opacity(0.24), radius: 12, y: 4)
   }
 }
 
