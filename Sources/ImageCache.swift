@@ -178,21 +178,26 @@ struct AmbientCoverBackdrop: View {
   let url: URL?
 
   var body: some View {
-    ZStack {
-      Color(nsColor: .windowBackgroundColor)
-      if let img = loader.cgImage {
-        Image(decorative: img, scale: 1.0)
-          .resizable()
-          .scaledToFill()
-          .scaleEffect(1.35)
-          .saturation(1.35)
-          .blur(radius: 72)
-          .opacity(0.32)
-          .animation(.easeInOut(duration: 0.6), value: url)
+    GeometryReader { geo in
+      ZStack {
+        Color(nsColor: .windowBackgroundColor)
+        if let img = loader.cgImage {
+          Image(decorative: img, scale: 1.0)
+            .resizable()
+            .scaledToFill()
+            .frame(width: geo.size.width, height: geo.size.height)
+            .scaleEffect(1.35)
+            .saturation(1.35)
+            .blur(radius: 72)
+            .opacity(0.32)
+            .animation(.easeInOut(duration: 0.6), value: url)
+        }
+        Rectangle()
+          .fill(.regularMaterial)
+          .opacity(0.78)
       }
-      Rectangle()
-        .fill(.regularMaterial)
-        .opacity(0.78)
+      .frame(width: geo.size.width, height: geo.size.height)
+      .clipped()
     }
     .onAppear { loader.load(url: url) }
     .onChange(of: url) { _, newURL in loader.load(url: newURL) }

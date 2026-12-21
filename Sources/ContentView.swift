@@ -275,84 +275,83 @@ struct ContentView: View {
   }
 
   private var lyricDrawer: some View {
-    ZStack {
-      AmbientCoverBackdrop(loader: ui.ambientCover, url: engine.currentSong?.coverThumbURL)
-        .allowsHitTesting(false)
-
-      VStack(spacing: 0) {
-        HStack {
-          Spacer()
-          LyricCloseButton(hover: ui.hover) {
-            ui.showLyricDrawer = false
-          }
+    VStack(spacing: 0) {
+      HStack {
+        Spacer()
+        LyricCloseButton(hover: ui.hover) {
+          ui.showLyricDrawer = false
         }
-        .padding(.leading, 84)
-        .padding(.trailing, 12)
-        .padding(.top, 3)
-        .padding(.bottom, 5)
+      }
+      .padding(.leading, 84)
+      .padding(.trailing, 12)
+      .padding(.top, 3)
+      .padding(.bottom, 5)
 
-        HStack(spacing: 12) {
-          VStack(spacing: 12) {
-            LyricStageCoverView(
-              url: engine.currentSong?.coverLargeURL,
-              songId: engine.currentSong?.id,
-              isPlaying: engine.isPlaying,
-              hover: ui.hover,
-              onTogglePlay: { engine.togglePlay() }
-            )
+      HStack(spacing: 12) {
+        VStack(spacing: 12) {
+          LyricStageCoverView(
+            url: engine.currentSong?.coverLargeURL,
+            songId: engine.currentSong?.id,
+            isPlaying: engine.isPlaying,
+            hover: ui.hover,
+            onTogglePlay: { engine.togglePlay() }
+          )
 
-            VStack(spacing: 4) {
-              Text(engine.currentSong?.name ?? "")
-                .font(.system(size: 16, weight: .semibold))
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-              Text(engine.currentSong?.artist ?? "")
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-            .padding(.horizontal, 8)
+          VStack(spacing: 4) {
+            Text(engine.currentSong?.name ?? "")
+              .font(.system(size: 16, weight: .semibold))
+              .lineLimit(2)
+              .multilineTextAlignment(.center)
+            Text(engine.currentSong?.artist ?? "")
+              .font(.system(size: 12.5))
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+          .padding(.horizontal, 8)
 
-            if let song = engine.currentSong {
-              HStack(spacing: 8) {
-                Button {
-                  engine.toggleLike(song)
-                } label: {
-                  AppIcon(glyph: engine.isLiked(song.id) ? .heartFill : .heartLine, size: 15)
-                    .foregroundStyle(engine.isLiked(song.id) ? Color.red : Color.primary.opacity(0.75))
-                    .frame(width: 28, height: 24)
-                    .background(Color.primary.opacity(0.07))
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(PressScaleButtonStyle())
-
-                Text((engine.actualQuality ?? engine.quality).label)
-                  .font(.system(size: 10.5, weight: .medium))
-                  .foregroundStyle(.secondary)
-                  .padding(.horizontal, 8)
-                  .frame(height: 24)
+          if let song = engine.currentSong {
+            HStack(spacing: 8) {
+              Button {
+                engine.toggleLike(song)
+              } label: {
+                AppIcon(glyph: engine.isLiked(song.id) ? .heartFill : .heartLine, size: 15)
+                  .foregroundStyle(engine.isLiked(song.id) ? Color.red : Color.primary.opacity(0.75))
+                  .frame(width: 28, height: 24)
                   .background(Color.primary.opacity(0.07))
                   .clipShape(Capsule())
               }
+              .buttonStyle(PressScaleButtonStyle())
+
+              Text((engine.actualQuality ?? engine.quality).label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(Color.primary.opacity(0.07))
+                .clipShape(Capsule())
             }
           }
-          .frame(width: 280)
-          .padding(12)
-
-          LyricScrollView(
-            clock: engine.clock,
-            hover: ui.hover,
-            lyrics: engine.lyrics,
-            isLoadingLyrics: engine.isLoadingLyrics,
-            onSeek: { engine.seek(to: $0) }
-          )
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .clipped()
         }
+        .frame(width: 280)
+        .padding(12)
+
+        LyricScrollView(
+          clock: engine.clock,
+          hover: ui.hover,
+          lyrics: engine.lyrics,
+          isLoadingLyrics: engine.isLoadingLyrics,
+          onSeek: { engine.seek(to: $0) }
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(
+      AmbientCoverBackdrop(loader: ui.ambientCover, url: engine.currentSong?.coverThumbURL)
+        .allowsHitTesting(false)
+    )
     .clipped()
   }
 
