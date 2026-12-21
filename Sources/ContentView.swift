@@ -333,101 +333,166 @@ struct ContentView: View {
   }
 
   private var loginSheet: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 8) {
-        ZStack {
-          Circle()
-            .fill(engine.user == nil ? Color.primary.opacity(0.08) : Color.green.opacity(0.16))
-            .frame(width: 28, height: 28)
-          AppIcon(glyph: engine.user == nil ? .user : .userFill, size: 15)
-            .foregroundStyle(engine.user == nil ? Color.secondary : Color.green)
+    let trimmedInput = ui.cookieInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    let canSubmit = !ui.isLoggingIn && !trimmedInput.isEmpty
+
+    return VStack(spacing: 12) {
+      // Header: account identity + top-right close only
+      HStack(spacing: 10) {
+        ZStack(alignment: .bottomTrailing) {
+          if let user = engine.user, !user.avatarURL.isEmpty, let avatarURL = URL(string: user.avatarURL) {
+            CachedCoverView(url: avatarURL, cornerRadius: 18, maxPixelSize: 120)
+              .frame(width: 36, height: 36)
+              .clipShape(Circle())
+              .overlay(Circle().stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
+          } else {
+            ZStack {
+              Circle()
+                .fill(engine.user == nil ? Color.primary.opacity(0.08) : Color.green.opacity(0.15))
+              AppIcon(glyph: engine.user == nil ? .user : .userFill, size: 16)
+                .foregroundStyle(engine.user == nil ? Color.secondary : Color.green)
+            }
+            .frame(width: 36, height: 36)
+          }
+
+          if engine.user != nil {
+            Circle()
+              .fill(Color.green)
+              .frame(width: 9, height: 9)
+              .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
+              .offset(x: 1, y: 1)
+          }
         }
 
-        if let user = engine.user {
-          VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
+          if let user = engine.user {
             Text(user.nickname)
-              .font(.system(size: 13.5, weight: .semibold))
-            Text("UID \(user.uid)")
-              .font(.system(size: 10.5, design: .monospaced))
+              .font(.system(size: 14, weight: .semibold))
+              .lineLimit(1)
+            Text("UID \(String(user.uid))")
+              .font(.system(size: 11, design: .monospaced))
+              .foregroundStyle(.secondary)
+          } else {
+            Text("账号登录")
+              .font(.system(size: 14, weight: .semibold))
+            Text("MUSIC_U")
+              .font(.system(size: 11, design: .monospaced))
               .foregroundStyle(.secondary)
           }
-        } else {
-          Text("MUSIC_U")
-            .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
         }
 
-        Spacer()
-
-        if engine.user != nil {
-          Button("退出", role: .destructive) {
-            engine.logout()
-            ui.cookieInput = ""
-          }
-          .font(.system(size: 11.5))
-          .buttonStyle(.bordered)
-          .controlSize(.small)
-        }
+        Spacer(minLength: 8)
 
         Button {
           ui.showLoginSheet = false
         } label: {
-          AppIcon(glyph: .close, size: 14)
+          AppIcon(glyph: .close, size: 12)
             .foregroundStyle(.secondary)
             .frame(width: 24, height: 24)
             .background(Color.primary.opacity(0.07))
             .clipShape(Circle())
+            .contentShape(Circle())
         }
         .buttonStyle(PressScaleButtonStyle())
       }
 
-      ZStack(alignment: .topTrailing) {
+      // Recessed credential editor with dedicated top micro-bar (zero overlap with text/scrollbar)
+      VStack(spacing: 0) {
+        HStack(spacing: 6) {
+          Text("MUSIC_U")
+            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+            .foregroundStyle(.secondary.opacity(0.85))
+          Spacer()
+          if !ui.cookieInput.isEmpty {
+            Button {
+              ui.cookieInput = ""
+              ui.loginError = ""
+            } label: {
+              AppIcon(glyph: .closeCircle, size: 12.5)
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleButtonStyle())
+            .help("清空")
+          }
+          Button {
+            if let text = NSPasteboard.general.string(forType: .string) {
+              ui.cookieInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
+              ui.loginError = ""
+            }
+          } label: {
+            Image(systemName: "doc.on.clipboard")
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(.secondary)
+              .frame(width: 22, height: 22)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(PressScaleButtonStyle())
+          .help("粘贴")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(height: 28)
+        .background(Color.primary.opacity(0.03))
+
+        Rectangle()
+          .fill(Color.primary.opacity(0.07))
+          .frame(height: 0.5)
+
         TextEditor(text: $ui.cookieInput)
           .autocorrectionDisabled(true)
           .font(.system(size: 11, design: .monospaced))
           .scrollContentBackground(.hidden)
-          .padding(8)
-          .frame(height: 92)
-          .background(Color.primary.opacity(0.04))
-          .clipShape(RoundedRectangle(cornerRadius: 8))
-          .overlay(
-            RoundedRectangle(cornerRadius: 8)
-              .stroke(Color.primary.opacity(0.12), lineWidth: 1)
-          )
-
-        Button {
-          if let text = NSPasteboard.general.string(forType: .string) {
-            ui.cookieInput = text
-          }
-        } label: {
-          Image(systemName: "doc.on.clipboard")
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.secondary)
-            .frame(width: 24, height: 24)
-            .background(.ultraThinMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(
-              RoundedRectangle(cornerRadius: 6)
-                .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
-            )
-        }
-        .buttonStyle(PressScaleButtonStyle())
-        .padding(6)
-        .help("粘贴")
+          .scrollIndicators(.hidden)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 6)
+          .frame(height: 88)
       }
+      .background(Color.primary.opacity(0.04))
+      .clipShape(RoundedRectangle(cornerRadius: 10))
+      .overlay(
+        RoundedRectangle(cornerRadius: 10)
+          .stroke(
+            ui.loginError.isEmpty ? Color.primary.opacity(0.11) : Color.red.opacity(0.45),
+            lineWidth: 0.8
+          )
+      )
 
+      // Balanced footer: logout + error on left, primary submit on right
       HStack(spacing: 8) {
+        if engine.user != nil {
+          Button {
+            engine.logout()
+            ui.cookieInput = ""
+            ui.loginError = ""
+          } label: {
+            Text("退出")
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(Color.red.opacity(0.88))
+              .padding(.horizontal, 12)
+              .frame(height: 28)
+              .background(Color.red.opacity(0.10))
+              .clipShape(RoundedRectangle(cornerRadius: 7))
+              .contentShape(RoundedRectangle(cornerRadius: 7))
+          }
+          .buttonStyle(PressScaleButtonStyle())
+        }
+
         if !ui.loginError.isEmpty {
           Text(ui.loginError)
             .font(.system(size: 11))
             .foregroundStyle(.red)
             .lineLimit(1)
         }
-        Spacer()
+
+        Spacer(minLength: 8)
+
         Button {
           ui.isLoggingIn = true
           ui.loginError = ""
           Task {
-            let ok = await engine.loginWithCookie(ui.cookieInput)
+            let ok = await engine.loginWithCookie(trimmedInput)
             ui.isLoggingIn = false
             if ok {
               ui.showLoginSheet = false
@@ -438,21 +503,26 @@ struct ContentView: View {
         } label: {
           HStack(spacing: 6) {
             if ui.isLoggingIn {
-              ProgressView().controlSize(.small)
+              ProgressView()
+                .controlSize(.small)
+                .tint(.white)
             }
             Text("登录")
-              .font(.system(size: 12.5, weight: .medium))
+              .font(.system(size: 12.5, weight: .semibold))
           }
-          .padding(.horizontal, 14)
-          .padding(.vertical, 5)
+          .foregroundStyle(canSubmit ? Color.white : Color.secondary)
+          .padding(.horizontal, 18)
+          .frame(height: 28)
+          .background(canSubmit ? Color.accentColor : Color.primary.opacity(0.08))
+          .clipShape(RoundedRectangle(cornerRadius: 7))
+          .contentShape(RoundedRectangle(cornerRadius: 7))
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.regular)
-        .disabled(ui.isLoggingIn || ui.cookieInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .buttonStyle(PressScaleButtonStyle())
+        .disabled(!canSubmit)
       }
     }
     .padding(12)
-    .frame(width: 400)
+    .frame(width: 380)
   }
 
   private func toggleSearchBar() {
