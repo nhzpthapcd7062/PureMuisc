@@ -314,6 +314,7 @@ struct ContentView: View {
           LyricScrollView(
             clock: engine.clock,
             hover: ui.hover,
+            ambientCover: ui.ambientCover,
             lyrics: engine.lyrics,
             isLoadingLyrics: engine.isLoadingLyrics,
             isWide: isWide,
@@ -1562,6 +1563,7 @@ private struct PlaybackProgressBarView: View {
 private struct LyricScrollView: View {
   @ObservedObject var clock: PlaybackClock
   @ObservedObject var hover: HoverStore
+  @ObservedObject var ambientCover: AmbientCoverLoader
   let lyrics: [LyricLine]
   let isLoadingLyrics: Bool
   let isWide: Bool
@@ -1612,10 +1614,7 @@ private struct LyricScrollView: View {
                           .font(.system(size: isWide ? 28 : 23, weight: .bold))
                           .foregroundStyle(
                             LinearGradient(
-                              colors: [
-                                Color(red: 0.30, green: 0.93, blue: 0.62),
-                                Color(red: 0.56, green: 0.98, blue: 0.78)
-                              ],
+                              colors: ambientCover.lyricAccentColors,
                               startPoint: .leading,
                               endPoint: .trailing
                             )

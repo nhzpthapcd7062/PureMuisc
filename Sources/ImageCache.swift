@@ -203,6 +203,7 @@ struct CachedCoverView: NSViewRepresentable {
 @MainActor
 final class AmbientCoverLoader: ObservableObject {
   @Published var cgImage: CGImage?
+  @Published var lyricAccentColors: [Color] = [.white, .white]
   private var currentURL: URL?
   private var task: Task<Void, Never>?
 
@@ -213,17 +214,97 @@ final class AmbientCoverLoader: ObservableObject {
     task = nil
     guard let url else {
       cgImage = nil
+      lyricAccentColors = [.white, .white]
       return
     }
     if let cached = ImageCache.shared.image(for: url) {
       cgImage = cached
+      lyricAccentColors = Self.extractAccentColors(from: cached)
       return
     }
     task = Task { @MainActor [weak self] in
       let img = await ImageCache.shared.load(url: url, maxPixelSize: 240)
       guard !Task.isCancelled, let self, self.currentURL == url else { return }
       self.cgImage = img
+      self.lyricAccentColors = img.map(Self.extractAccentColors(from:)) ?? [.white, .white]
     }
+  }
+
+  private nonisolated static func extractAccentColors(from image: CGImage) -> [Color] {
+    let size = 24
+    var pixels = [UInt8](repeating: 0, count: size * size * 4)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    guard let ctx = CGContext(
+      data: &pixels,
+      width: size,
+      height: size,
+      bitsPerComponent: 8,
+      bytesPerRow: size * 4,
+      space: colorSpace,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+      return [.white, .white]
+    }
+    ctx.interpolationQuality = .low
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+
+    let bins = 36
+    var binScore = [Double](repeating: 0, count: bins)
+    var binSin = [Double](repeating: 0, count: bins)
+    var binCos = [Double](repeating: 0, count: bins)
+    var binSat = [Double](repeating: 0, count: bins)
+
+    for i in stride(from: 0, to: pixels.count, by: 4) {
+      let a = pixels[i + 3]
+      guard a > 128 else { continue }
+      let r = Double(pixels[i]) / 255.0
+      let g = Double(pixels[i + 1]) / 255.0
+      let b = Double(pixels[i + 2]) / 255.0
+      let maxC = max(r, g, b)
+      let minC = min(r, g, b)
+      let delta = maxC - minC
+      guard maxC >= 0.14, delta > 0.01 else { continue }
+      let sat = delta / maxC
+      guard sat >= 0.15, !(maxC > 0.96 && sat < 0.22) else { continue }
+
+      var hue: Double
+      if maxC == r {
+        hue = ((g - b) / delta).truncatingRemainder(dividingBy: 6.0)
+      } else if maxC == g {
+        hue = (b - r) / delta + 2.0
+      } else {
+        hue = (r - g) / delta + 4.0
+      }
+      hue /= 6.0
+      if hue < 0 { hue += 1.0 }
+
+      let bin = min(bins - 1, Int(hue * Double(bins)))
+      let w = sat * sat * (0.4 + 0.6 * maxC) * (1.0 - abs(maxC - 0.58) * 0.6)
+      let angle = hue * 2.0 * .pi
+      binScore[bin] += w
+      binSin[bin] += sin(angle) * w
+      binCos[bin] += cos(angle) * w
+      binSat[bin] += sat * w
+    }
+
+    var bestBin = -1
+    var bestScore = 0.0
+    for b in 0..<bins where binScore[b] > bestScore {
+      bestScore = binScore[b]
+      bestBin = b
+    }
+    guard bestBin >= 0, bestScore >= 1.2 else {
+      return [.white, .white]
+    }
+    var avgHue = atan2(binSin[bestBin], binCos[bestBin]) / (2.0 * .pi)
+    if avgHue < 0 { avgHue += 1.0 }
+    let avgSat = binSat[bestBin] / bestScore
+    let s1 = min(max(avgSat * 1.15, 0.48), 0.82)
+    let s2 = max(0.22, s1 * 0.52)
+    return [
+      Color(hue: avgHue, saturation: s1, brightness: 0.96),
+      Color(hue: avgHue, saturation: s2, brightness: 1.0)
+    ]
   }
 }
 
