@@ -198,6 +198,7 @@ struct ContentView: View {
           .allowsHitTesting(false)
       }
     }
+    .background(WindowVibrancyView())
     .animation(.spring(response: 0.24, dampingFraction: 0.85), value: ui.hudIcon)
     .ignoresSafeArea(.container, edges: .top)
     .frame(minWidth: 760, minHeight: 520)
@@ -520,11 +521,54 @@ private struct TopBarView: View {
 
   var body: some View {
     HStack(spacing: 6) {
-      Spacer(minLength: 8)
+      Button {
+        ui.selectedTab = .favorites
+        ui.showSearchBar = false
+      } label: {
+        HStack(spacing: 4) {
+          AppIcon(glyph: ui.selectedTab == .favorites ? .heartFill : .heartLine, size: 15)
+            .foregroundStyle(ui.selectedTab == .favorites ? Color.red : Color.secondary)
+          if !engine.favoriteSongs.isEmpty {
+            Text("\(engine.favoriteSongs.count)")
+              .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+              .foregroundStyle(ui.selectedTab == .favorites ? Color.primary.opacity(0.85) : Color.secondary)
+          }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+        .background(
+          ui.selectedTab == .favorites
+            ? Color.primary.opacity(0.10)
+            : (hover.control == "top.fav" ? Color.primary.opacity(0.06) : Color.clear)
+        )
+        .clipShape(Capsule())
+      }
+      .buttonStyle(PressScaleButtonStyle())
+      .onHover { hover.setControl("top.fav", $0) }
+      .overlay {
+        TitlebarActionOverlay(isEnabled: !ui.showLyricDrawer) {
+          ui.selectedTab = .favorites
+          ui.showSearchBar = false
+        }
+      }
+      .help("我喜欢")
 
       HStack(spacing: 6) {
+        Button(action: onToggleSearch) {
+          AppIcon(glyph: .search, size: 14.5)
+            .foregroundStyle(ui.selectedTab == .search ? Color.primary : Color.secondary)
+            .frame(width: 24, height: 24)
+        }
+        .buttonStyle(.plain)
+        .overlay {
+          TitlebarActionOverlay(isEnabled: !ui.showLyricDrawer) {
+            onToggleSearch()
+          }
+        }
+        .help("搜索 (⌘F)")
+
         if ui.showSearchBar {
-          TextField("搜索歌曲或歌手...", text: $ui.searchText)
+          TextField("搜索...", text: $ui.searchText)
             .textFieldStyle(.plain)
             .autocorrectionDisabled(true)
             .font(.system(size: 12))
@@ -545,38 +589,27 @@ private struct TopBarView: View {
             }
           }
         }
-
-        Button(action: onToggleSearch) {
-          AppIcon(glyph: .search, size: 15)
-            .foregroundStyle(ui.selectedTab == .search ? Color.primary : Color.secondary)
-            .frame(width: 24, height: 24)
-        }
-        .buttonStyle(.plain)
-        .overlay {
-          TitlebarActionOverlay(isEnabled: !ui.showLyricDrawer) {
-            onToggleSearch()
-          }
-        }
-        .help("搜索 (⌘F)")
       }
-      .padding(.leading, ui.showSearchBar ? 10 : 2)
-      .padding(.trailing, 2)
-      .frame(width: ui.showSearchBar ? 240 : 28, height: 24, alignment: .trailing)
+      .padding(.leading, 2)
+      .padding(.trailing, ui.showSearchBar ? 6 : 2)
+      .frame(width: ui.showSearchBar ? 228 : 28, height: 24, alignment: .leading)
       .background(
         ui.showSearchBar
-          ? Color(nsColor: .controlBackgroundColor)
+          ? Color(nsColor: .controlBackgroundColor).opacity(0.85)
           : (ui.selectedTab == .search
-              ? Color.primary.opacity(0.09)
+              ? Color.primary.opacity(0.10)
               : (hover.control == "top.search" ? Color.primary.opacity(0.06) : Color.clear))
       )
       .clipShape(Capsule())
       .overlay(
         Capsule().stroke(
-          ui.showSearchBar ? Color.primary.opacity(0.14) : Color.clear,
+          ui.showSearchBar ? Color.accentColor.opacity(0.45) : Color.clear,
           lineWidth: 1
         )
       )
       .onHover { hover.setControl("top.search", $0) }
+
+      Spacer(minLength: 8)
 
       if let currentId = engine.currentSong?.id,
          (ui.selectedTab == .favorites ? engine.favoriteSongs : engine.searchResults).contains(where: { $0.id == currentId }) {
@@ -600,30 +633,6 @@ private struct TopBarView: View {
         .help("定位当前曲目")
       }
 
-      Button {
-        ui.selectedTab = .favorites
-        ui.showSearchBar = false
-      } label: {
-        AppIcon(glyph: ui.selectedTab == .favorites ? .heartFill : .heartLine, size: 16)
-          .foregroundStyle(ui.selectedTab == .favorites ? Color.red : Color.secondary)
-          .frame(width: 28, height: 24)
-          .background(
-            ui.selectedTab == .favorites
-              ? Color.primary.opacity(0.09)
-              : (hover.control == "top.fav" ? Color.primary.opacity(0.06) : Color.clear)
-          )
-          .clipShape(Capsule())
-      }
-      .buttonStyle(PressScaleButtonStyle())
-      .onHover { hover.setControl("top.fav", $0) }
-      .overlay {
-        TitlebarActionOverlay(isEnabled: !ui.showLyricDrawer) {
-          ui.selectedTab = .favorites
-          ui.showSearchBar = false
-        }
-      }
-      .help("我喜欢")
-
       Button(action: onOpenLogin) {
         AppIcon(glyph: engine.user == nil ? .user : .userFill, size: 15)
           .foregroundStyle(engine.user == nil ? Color.secondary : Color.green)
@@ -645,7 +654,7 @@ private struct TopBarView: View {
       .help(engine.user?.nickname ?? "登录")
     }
     .animation(.spring(response: 0.24, dampingFraction: 0.86), value: ui.showSearchBar)
-    .padding(.leading, 84)
+    .padding(.leading, 80)
     .padding(.trailing, 12)
     .padding(.top, 3)
     .padding(.bottom, 5)
@@ -1016,7 +1025,7 @@ private struct BottomPlayBarView: View {
               .lineLimit(1)
           }
         }
-        .frame(width: 240, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onHover { hovering in
           withAnimation(.easeOut(duration: 0.14)) {
@@ -1102,6 +1111,14 @@ private struct BottomPlayBarView: View {
           .onHover { hovering in
             hover.setControl("bar.vol", hovering)
             ui.setVolumeHover(hovering)
+          }
+          .overlay {
+            ScrollWheelOverlay { delta in
+              let next = min(max(engine.volume + Float(delta) * 0.04, 0), 1)
+              engine.volume = next
+              let icon = next == 0 ? "speaker.slash.fill" : (next < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
+              ui.showHUD(icon: icon, progress: Double(next))
+            }
           }
           .overlay(alignment: .bottom) {
             if ui.showVolumePopover {
@@ -1209,12 +1226,17 @@ private struct BottomPlayBarView: View {
           .onHover { hover.setControl("bar.queue", $0) }
           .help("播放列表 (⌘⇧P)")
         }
-        .frame(width: 200, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
       }
       .padding(.horizontal, 12)
       .frame(height: 62)
     }
     .background(.bar)
+    .overlay(alignment: .top) {
+      Rectangle()
+        .fill(Color.primary.opacity(0.08))
+        .frame(height: 0.5)
+    }
   }
 
   private var volumePopover: some View {
@@ -1793,19 +1815,24 @@ private struct LyricStageCoverView: View {
         .transition(.scale(scale: 0.85).combined(with: .opacity))
       }
     }
-    .frame(width: 232, height: 232)
-    .clipShape(RoundedRectangle(cornerRadius: 14))
+    .frame(width: 248, height: 248)
+    .clipShape(RoundedRectangle(cornerRadius: 16))
     .overlay(
-      RoundedRectangle(cornerRadius: 14)
-        .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+      RoundedRectangle(cornerRadius: 16)
+        .stroke(Color.white.opacity(0.20), lineWidth: 0.5)
     )
     .scaleEffect(isPlaying ? 1.0 : 0.93)
     .shadow(
-      color: .black.opacity(isPlaying ? 0.32 : 0.14),
-      radius: isPlaying ? 28 : 10,
-      y: isPlaying ? 12 : 4
+      color: .black.opacity(isPlaying ? 0.30 : 0.12),
+      radius: isPlaying ? 30 : 10,
+      y: isPlaying ? 14 : 4
     )
-    .contentShape(RoundedRectangle(cornerRadius: 14))
+    .shadow(
+      color: .black.opacity(isPlaying ? 0.18 : 0.08),
+      radius: 4,
+      y: 2
+    )
+    .contentShape(RoundedRectangle(cornerRadius: 16))
     .onHover { hovering in
       withAnimation(.easeOut(duration: 0.16)) {
         hover.lyricCover = hovering
@@ -1852,6 +1879,74 @@ private struct ActionHUDView: View {
     .clipShape(Capsule())
     .overlay(Capsule().stroke(Color.primary.opacity(0.14), lineWidth: 0.5))
     .shadow(color: .black.opacity(0.24), radius: 12, y: 4)
+  }
+}
+
+private struct WindowVibrancyView: NSViewRepresentable {
+  func makeNSView(context: Context) -> NSVisualEffectView {
+    let v = NSVisualEffectView()
+    v.material = .underWindowBackground
+    v.blendingMode = .behindWindow
+    v.state = .followsWindowActiveState
+    return v
+  }
+  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+private final class ScrollWheelNSView: NSView {
+  var onScroll: ((CGFloat) -> Void)?
+  private var monitor: Any?
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil {
+      installMonitor()
+    } else {
+      removeMonitor()
+    }
+  }
+
+  private func installMonitor() {
+    guard monitor == nil else { return }
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+      guard let self, let win = self.window, event.window === win else { return event }
+      let pt = self.convert(event.locationInWindow, from: nil)
+      guard self.bounds.contains(pt) else { return event }
+      let delta = event.scrollingDeltaY
+      if abs(delta) > 0.1 {
+        let step: CGFloat = event.hasPreciseScrollingDeltas ? (delta / 24.0) : delta
+        self.onScroll?(step)
+        return nil
+      }
+      return event
+    }
+  }
+
+  private func removeMonitor() {
+    if let monitor {
+      NSEvent.removeMonitor(monitor)
+      self.monitor = nil
+    }
+  }
+
+  deinit {
+    if let monitor {
+      NSEvent.removeMonitor(monitor)
+    }
+  }
+}
+
+private struct ScrollWheelOverlay: NSViewRepresentable {
+  let onScroll: (CGFloat) -> Void
+  func makeNSView(context: Context) -> ScrollWheelNSView {
+    let v = ScrollWheelNSView()
+    v.onScroll = onScroll
+    return v
+  }
+  func updateNSView(_ nsView: ScrollWheelNSView, context: Context) {
+    nsView.onScroll = onScroll
   }
 }
 

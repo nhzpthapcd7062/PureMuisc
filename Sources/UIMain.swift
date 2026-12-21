@@ -211,6 +211,8 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     win.title = ""
     win.titleVisibility = .hidden
     win.titlebarAppearsTransparent = true
+    win.isOpaque = false
+    win.backgroundColor = .clear
     win.isMovableByWindowBackground = false
     win.center()
     win.setFrameAutosaveName("PureMusicMainWindow")
