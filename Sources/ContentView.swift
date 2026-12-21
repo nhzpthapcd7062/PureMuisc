@@ -289,16 +289,7 @@ struct ContentView: View {
 
   private var lyricDrawer: some View {
     VStack(spacing: 0) {
-      HStack {
-        Spacer()
-        LyricCloseButton(hover: ui.hover) {
-          ui.showLyricDrawer = false
-        }
-      }
-      .padding(.leading, 84)
-      .padding(.trailing, 12)
-      .padding(.top, 4)
-      .padding(.bottom, 4)
+      Color.clear.frame(height: 28)
 
       GeometryReader { geo in
         let coverSize = min(max(min(geo.size.width * 0.28, geo.size.height * 0.50), 220), 360)
@@ -677,30 +668,6 @@ private struct TopBarView: View {
     .padding(.trailing, 12)
     .padding(.top, 3)
     .padding(.bottom, 5)
-  }
-}
-
-private struct LyricCloseButton: View {
-  @ObservedObject var hover: HoverStore
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      AppIcon(glyph: .close, size: 14)
-        .foregroundStyle(.white.opacity(0.82))
-        .frame(width: 26, height: 26)
-        .background(
-          hover.control == "lyric.close"
-            ? Color.white.opacity(0.22)
-            : Color.white.opacity(0.11)
-        )
-        .clipShape(Circle())
-    }
-    .buttonStyle(PressScaleButtonStyle())
-    .onHover { hover.setControl("lyric.close", $0) }
-    .overlay {
-      TitlebarActionOverlay(action: action)
-    }
   }
 }
 
