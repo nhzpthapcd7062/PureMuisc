@@ -2058,16 +2058,6 @@ private struct LyricStageCoverView: View {
         .stroke(Color.white.opacity(0.22), lineWidth: 0.5)
     )
     .scaleEffect(isPlaying ? 1.0 : 0.93)
-    .shadow(
-      color: .black.opacity(isPlaying ? 0.42 : 0.18),
-      radius: isPlaying ? 36 : 12,
-      y: isPlaying ? 18 : 6
-    )
-    .shadow(
-      color: .black.opacity(isPlaying ? 0.22 : 0.10),
-      radius: 6,
-      y: 2
-    )
     .animation(.spring(response: 0.42, dampingFraction: 0.8), value: isPlaying)
     .animation(.easeInOut(duration: 0.28), value: songId)
   }
