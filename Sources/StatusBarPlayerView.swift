@@ -24,6 +24,8 @@ final class StatusBarPlayerView: NSView {
   private let nextView = NSImageView()
   private let appIconView = NSImageView()
   private let fallbackIconView = NSImageView()
+  private var playSymbolImage: NSImage?
+  private var pauseSymbolImage: NSImage?
 
   private var trackingArea: NSTrackingArea?
   private var isHovering: Bool = false
@@ -95,6 +97,8 @@ final class StatusBarPlayerView: NSView {
     lyricHighlightLayer.mask = lyricHighlightMaskLayer
     lyricContentLayer.addSublayer(lyricHighlightLayer)
 
+    playSymbolImage = symbolImage("play", size: 13)
+    pauseSymbolImage = symbolImage("pause", size: 13)
     configureIconView(prevView, symbol: "backward.end")
     configureIconView(playView, symbol: "play")
     configureIconView(nextView, symbol: "forward.end")
@@ -189,11 +193,9 @@ final class StatusBarPlayerView: NSView {
       let attrs: [NSAttributedString.Key: Any] = [.font: lyricFont]
       measuredLyricWidth = lyric.isEmpty ? 0 : ceil((lyric as NSString).size(withAttributes: attrs).width) + 4
     }
-    effectiveAppearance.performAsCurrentDrawingAppearance {
-      lyricBaseLayer.foregroundColor = NSColor.labelColor.withAlphaComponent(0.75).cgColor
-      lyricHighlightLayer.foregroundColor = highlightLyricColor.cgColor
+    if playStateChanged {
+      playView.image = isPlaying ? pauseSymbolImage : playSymbolImage
     }
-    playView.image = symbolImage(isPlaying ? "pause" : "play", size: 13)
 
     refreshAppearanceAndWidth()
     if textChanged {
@@ -338,10 +340,16 @@ final class StatusBarPlayerView: NSView {
       iv.layer?.backgroundColor = isPressed
         ? NSColor.labelColor.withAlphaComponent(0.28).cgColor
         : (isHovered ? NSColor.labelColor.withAlphaComponent(0.14).cgColor : NSColor.clear.cgColor)
-      iv.layer?.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-      let b = iv.frame
-      iv.layer?.position = CGPoint(x: b.midX, y: b.midY)
-      iv.layer?.transform = isPressed ? CATransform3DMakeScale(0.86, 0.86, 1) : CATransform3DIdentity
+      if isPressed {
+        let cx = iv.bounds.midX
+        let cy = iv.bounds.midY
+        var t = CATransform3DMakeTranslation(cx, cy, 0)
+        t = CATransform3DScale(t, 0.86, 0.86, 1)
+        t = CATransform3DTranslate(t, -cx, -cy, 0)
+        iv.layer?.transform = t
+      } else {
+        iv.layer?.transform = CATransform3DIdentity
+      }
     }
   }
 

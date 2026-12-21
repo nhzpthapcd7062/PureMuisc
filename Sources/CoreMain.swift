@@ -13,9 +13,27 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
     setupMenuBarIcon()
 
     let engine = PlayerEngine.shared
-    engine.onStateChanged = { [weak self] in
+    engine.onPlaybackChanged = { [weak self] in
       self?.updateStatusBar()
-      self?.pushSnapshot()
+      self?.ipcServer.send(.playback(engine.makePlaybackState()))
+    }
+    engine.onLyricsChanged = { [weak self] in
+      self?.updateStatusBar()
+      self?.ipcServer.send(.lyrics(
+        lines: engine.lyrics,
+        currentIndex: engine.currentLyricIndex,
+        isLoading: engine.isLoadingLyrics
+      ))
+    }
+    engine.onLibraryChanged = { [weak self] in
+      self?.ipcServer.send(.library(
+        user: engine.user,
+        favoriteSongs: engine.favoriteSongs,
+        likedIds: Array(engine.likedIds)
+      ))
+    }
+    engine.onQueueChanged = { [weak self] in
+      self?.ipcServer.send(.queue(songs: engine.queue, currentIndex: engine.currentIndex))
     }
     engine.onLyricChanged = { [weak self] in
       self?.updateStatusBar()
@@ -36,7 +54,7 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
 
     ipcServer.onClientConnected = { [weak self] fd in
       guard let self else { return }
-      self.pushSnapshot(to: fd)
+      self.ipcServer.send(.snapshot(PlayerEngine.shared.makeSnapshot()), to: fd)
       self.activateUIProcess()
     }
     ipcServer.onCommand = { [weak self] cmd in
@@ -53,17 +71,12 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    PlayerEngine.shared.savePlaybackState()
+    PlayerEngine.shared.saveCurrentSong()
     ipcServer.send(.shutdown)
     if let proc = uiProcess, proc.isRunning {
       proc.terminate()
     }
     ipcServer.stop()
-  }
-
-  private func pushSnapshot(to fd: Int32? = nil) {
-    guard ipcServer.hasConnectedClient else { return }
-    ipcServer.send(.snapshot(PlayerEngine.shared.makeSnapshot()), to: fd)
   }
 
   private func activateUIProcess() {
@@ -89,6 +102,7 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
     proc.terminationHandler = { [weak self] _ in
       Task { @MainActor in
         self?.uiProcess = nil
+        PlayerEngine.shared.searchResults.removeAll()
         NeteaseAPI.shared.clearCache()
         malloc_zone_pressure_relief(nil, 0)
       }
@@ -104,7 +118,12 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
     switch cmd {
     case .showWindow:
       openUIProcess()
-    case .play(let song, let list):
+    case .play(let song, let source):
+      let list: [Song]? = switch source {
+      case .favorites: engine.favoriteSongs
+      case .search: engine.searchResults
+      case .queue, nil: nil
+      }
       engine.play(song: song, in: list)
     case .togglePlay:
       engine.togglePlay()
@@ -114,13 +133,11 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
       engine.prev()
     case .seek(let seconds):
       engine.seek(to: seconds)
-      pushSnapshot()
     case .setVolume(let vol):
       engine.volume = vol
-      pushSnapshot()
     case .toggleMute:
       engine.toggleMute()
-      pushSnapshot()
+      ipcServer.send(.playback(engine.makePlaybackState()))
     case .setQuality(let raw):
       if let q = AudioQuality(rawValue: raw) {
         engine.setQuality(q)
@@ -128,32 +145,27 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
     case .setPlayMode(let raw):
       if let m = PlayMode(rawValue: raw) {
         engine.playMode = m
-        pushSnapshot()
+        ipcServer.send(.playback(engine.makePlaybackState()))
       }
     case .toggleLike(let song):
       engine.toggleLike(song)
     case .removeFromQueue(let songId):
       if let target = engine.queue.first(where: { $0.id == songId }) {
         engine.removeFromQueue(song: target)
-        pushSnapshot()
       }
     case .clearQueue:
-      engine.queue.removeAll()
-      engine.currentIndex = -1
-      pushSnapshot()
+      engine.clearQueue()
     case .clearStatus:
       engine.statusMessage = ""
-      pushSnapshot()
+      ipcServer.send(.playback(engine.makePlaybackState()))
     case .search(let keyword):
       Task { [weak self] in
         await engine.search(keyword)
-        self?.pushSnapshot()
-        self?.ipcServer.send(.searchDone)
+        self?.ipcServer.send(.searchResults(songs: engine.searchResults, statusMessage: engine.statusMessage))
       }
     case .login(let cookie):
       Task { [weak self] in
         let ok = await engine.loginWithCookie(cookie)
-        self?.pushSnapshot()
         self?.ipcServer.send(.loginResult(ok: ok))
       }
     case .logout:
@@ -173,12 +185,8 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
     view.onPrev = { PlayerEngine.shared.prev() }
     view.onTogglePlay = { PlayerEngine.shared.togglePlay() }
     view.onNext = { PlayerEngine.shared.next() }
-    view.onOpenApp = { [weak self] in
-      self?.openUIProcess()
-    }
-    view.onOpenMenu = { [weak self] anchor in
-      self?.showTrayMenu(from: anchor)
-    }
+    view.onOpenApp = { [weak self] in self?.openUIProcess() }
+    view.onOpenMenu = { [weak self] anchor in self?.showTrayMenu(from: anchor) }
     view.onWidthChanged = { [weak self] width in
       guard let self else { return }
       self.statusItem.length = width
@@ -231,9 +239,7 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
 struct PureMusicCoreLauncher {
   static func main() {
     signal(SIGPIPE, SIG_IGN)
-    if IPCSocketClient.sendOneShot(.showWindow) {
-      return
-    }
+    if IPCSocketClient.sendOneShot(.showWindow) { return }
     let app = NSApplication.shared
     let delegate = CoreAppDelegate()
     app.delegate = delegate

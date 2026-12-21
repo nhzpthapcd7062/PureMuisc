@@ -1,10 +1,25 @@
 import Foundation
+import os
 
 final class NeteaseAPI: @unchecked Sendable {
   static let shared = NeteaseAPI()
 
   private let legacyCookieKey = "puremusic.music_u_cookie"
   private let session: URLSession
+  private let cookieLock = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+  private static let formAllowed: CharacterSet = {
+    var set = CharacterSet.alphanumerics
+    set.insert(charactersIn: "-._~")
+    return set
+  }()
+  private static let offsetRegex = try! NSRegularExpression(
+    pattern: #"\[offset:\s*([+-]?\d+)\s*\]"#,
+    options: .caseInsensitive
+  )
+  private static let timeTagRegex = try! NSRegularExpression(
+    pattern: #"\[(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?\]"#
+  )
 
   private var cookieFileURL: URL {
     let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -15,18 +30,23 @@ final class NeteaseAPI: @unchecked Sendable {
 
   var rawCookie: String {
     get {
+      if let cached = cookieLock.withLock({ $0 }) { return cached }
+      let loaded: String
       if let saved = try? String(contentsOf: cookieFileURL, encoding: .utf8),
          !saved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        return saved.trimmingCharacters(in: .whitespacesAndNewlines)
-      }
-      if let legacy = UserDefaults.standard.string(forKey: legacyCookieKey), !legacy.isEmpty {
+        loaded = saved.trimmingCharacters(in: .whitespacesAndNewlines)
+      } else if let legacy = UserDefaults.standard.string(forKey: legacyCookieKey), !legacy.isEmpty {
         writeCookieFile(legacy)
-        return legacy
+        loaded = legacy
+      } else {
+        loaded = ""
       }
-      return ""
+      cookieLock.withLock { $0 = loaded }
+      return loaded
     }
     set {
       let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      cookieLock.withLock { $0 = trimmed }
       writeCookieFile(trimmed)
       UserDefaults.standard.set(trimmed, forKey: legacyCookieKey)
     }
@@ -58,19 +78,13 @@ final class NeteaseAPI: @unchecked Sendable {
     var parts = ["os=pc", "appver=3.1.17.204416", "__remember_me=true"]
     let saved = rawCookie
     if !saved.isEmpty {
-      if saved.contains("MUSIC_U=") {
-        parts.insert(saved, at: 0)
-      } else {
-        parts.insert("MUSIC_U=\(saved)", at: 0)
-      }
+      parts.insert(saved.contains("MUSIC_U=") ? saved : "MUSIC_U=\(saved)", at: 0)
     }
     return parts.joined(separator: "; ")
   }
 
   private func formEncode(_ value: String) -> String {
-    var allowed = CharacterSet.alphanumerics
-    allowed.insert(charactersIn: "-._~")
-    return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    value.addingPercentEncoding(withAllowedCharacters: Self.formAllowed) ?? value
   }
 
   private func weapiPost(_ path: String, data: [String: Any]) async throws -> [String: Any] {
@@ -138,8 +152,7 @@ final class NeteaseAPI: @unchecked Sendable {
       "offset": 0,
       "total": true
     ])
-    let result = json["result"] as? [String: Any]
-    let songs = (result?["songs"] as? [[String: Any]]) ?? []
+    let songs = ((json["result"] as? [String: Any])?["songs"] as? [[String: Any]]) ?? []
     return songs.compactMap(Self.parseSong)
   }
 
@@ -150,20 +163,30 @@ final class NeteaseAPI: @unchecked Sendable {
 
   func fetchSongDetails(ids: [Int]) async throws -> [Song] {
     guard !ids.isEmpty else { return [] }
-    var all: [Song] = []
-    all.reserveCapacity(ids.count)
     let batchSize = 200
-    var start = 0
-    while start < ids.count {
-      let end = min(start + batchSize, ids.count)
-      let batch = ids[start..<end]
-      let cParam = "[" + batch.map { "{\"id\":\($0)}" }.joined(separator: ",") + "]"
-      let json = try await weapiPost("/weapi/v3/song/detail", data: ["c": cParam])
-      let songs = (json["songs"] as? [[String: Any]]) ?? []
-      all.append(contentsOf: songs.compactMap(Self.parseSong))
-      start = end
+    let batches: [[Int]] = stride(from: 0, to: ids.count, by: batchSize).map {
+      Array(ids[$0..<min($0 + batchSize, ids.count)])
     }
-    return all
+    if batches.count == 1 {
+      return try await fetchSongDetailBatch(batches[0])
+    }
+    var ordered = [[Song]](repeating: [], count: batches.count)
+    try await withThrowingTaskGroup(of: (Int, [Song]).self) { group in
+      for (idx, batch) in batches.enumerated() {
+        group.addTask { (idx, try await self.fetchSongDetailBatch(batch)) }
+      }
+      for try await (idx, songs) in group {
+        ordered[idx] = songs
+      }
+    }
+    return ordered.flatMap { $0 }
+  }
+
+  private func fetchSongDetailBatch(_ batch: [Int]) async throws -> [Song] {
+    let cParam = "[" + batch.map { "{\"id\":\($0)}" }.joined(separator: ",") + "]"
+    let json = try await weapiPost("/weapi/v3/song/detail", data: ["c": cParam])
+    let songs = (json["songs"] as? [[String: Any]]) ?? []
+    return songs.compactMap(Self.parseSong)
   }
 
   func likeSong(id: Int, like: Bool) async throws -> Bool {
@@ -177,18 +200,15 @@ final class NeteaseAPI: @unchecked Sendable {
   }
 
   func fetchSongURL(id: Int, level: String = "higher") async throws -> (url: URL, actualQuality: AudioQuality?)? {
-    // 优先 weapi /url/v1，失败自动回退 weapi /url
     if let json = try? await weapiPost("/weapi/song/enhance/player/url/v1", data: [
       "ids": "[\(id)]",
       "level": level,
       "encodeType": "flac"
     ]),
-       let data = json["data"] as? [[String: Any]],
-       let first = data.first,
-       let urlStr = first["url"] as? String,
-       !urlStr.isEmpty,
+       let first = (json["data"] as? [[String: Any]])?.first,
+       let urlStr = first["url"] as? String, !urlStr.isEmpty,
        let url = URL(string: urlStr.replacingOccurrences(of: "http://", with: "https://")) {
-      let returnedLevel = (first["level"] as? String).flatMap { AudioQuality(rawValue: $0) }
+      let returnedLevel = (first["level"] as? String).flatMap(AudioQuality.init(rawValue:))
       return (url, returnedLevel)
     }
 
@@ -196,16 +216,14 @@ final class NeteaseAPI: @unchecked Sendable {
       "ids": "[\(id)]",
       "br": 320000
     ])
-    if let data = fallback["data"] as? [[String: Any]],
-       let first = data.first,
-       let urlStr = first["url"] as? String,
-       !urlStr.isEmpty,
-       let url = URL(string: urlStr.replacingOccurrences(of: "http://", with: "https://")) {
-      let br = (first["br"] as? Int) ?? 0
-      let inferred: AudioQuality = br >= 900000 ? .lossless : (br >= 300000 ? .exhigh : (br >= 180000 ? .higher : .standard))
-      return (url, inferred)
+    guard let first = (fallback["data"] as? [[String: Any]])?.first,
+          let urlStr = first["url"] as? String, !urlStr.isEmpty,
+          let url = URL(string: urlStr.replacingOccurrences(of: "http://", with: "https://")) else {
+      return nil
     }
-    return nil
+    let br = (first["br"] as? Int) ?? 0
+    let inferred: AudioQuality = br >= 900000 ? .lossless : (br >= 300000 ? .exhigh : (br >= 180000 ? .higher : .standard))
+    return (url, inferred)
   }
 
   func fetchLyrics(songId: Int) async throws -> [LyricLine] {
@@ -220,23 +238,22 @@ final class NeteaseAPI: @unchecked Sendable {
   }
 
   private static func parseLRC(_ lrc: String, translationLrc: String) -> [LyricLine] {
-    func extractMap(_ text: String) -> [(Double, String)] {
+    func extractLines(_ text: String) -> [(Double, String)] {
+      guard !text.isEmpty else { return [] }
       var result: [(Double, String)] = []
       var offsetSec = 0.0
-      let offsetRegex = try? NSRegularExpression(pattern: #"\[offset:\s*([+-]?\d+)\s*\]"#, options: .caseInsensitive)
-      let pattern = #"\[(\d{1,2}):(\d{2})(?:[\.:](\d{1,3}))?\]"#
-      guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
       for rawLine in text.components(separatedBy: .newlines) {
         let ns = rawLine as NSString
-        if let om = offsetRegex?.firstMatch(in: rawLine, range: NSRange(location: 0, length: ns.length)),
+        let fullRange = NSRange(location: 0, length: ns.length)
+        if let om = offsetRegex.firstMatch(in: rawLine, range: fullRange),
            let ms = Double(ns.substring(with: om.range(at: 1))) {
           offsetSec = ms / 1000.0
         }
-        let matches = regex.matches(in: rawLine, range: NSRange(location: 0, length: ns.length))
+        let matches = timeTagRegex.matches(in: rawLine, range: fullRange)
         guard !matches.isEmpty else { continue }
-        let content = regex.stringByReplacingMatches(
+        let content = timeTagRegex.stringByReplacingMatches(
           in: rawLine,
-          range: NSRange(location: 0, length: ns.length),
+          range: fullRange,
           withTemplate: ""
         ).trimmingCharacters(in: .whitespaces)
         guard !content.isEmpty else { continue }
@@ -248,17 +265,15 @@ final class NeteaseAPI: @unchecked Sendable {
             let frac = ns.substring(with: m.range(at: 3))
             msVal = (Double(frac) ?? 0) / pow(10.0, Double(frac.count))
           }
-          let t = max(0, minVal * 60.0 + secVal + msVal - offsetSec)
-          result.append((t, content))
+          result.append((max(0, minVal * 60.0 + secVal + msVal - offsetSec), content))
         }
       }
       return result.sorted { $0.0 < $1.0 }
     }
 
-    let mainLines = extractMap(lrc)
-    let transLines = extractMap(translationLrc)
+    let mainLines = extractLines(lrc)
     var transByTime: [Int: String] = [:]
-    for (t, s) in transLines {
+    for (t, s) in extractLines(translationLrc) {
       transByTime[Int((t * 10).rounded())] = s
     }
     return mainLines.enumerated().map { idx, pair in

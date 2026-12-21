@@ -51,6 +51,13 @@ final class PlayerStore: ObservableObject {
     self.ipcClient = client
   }
 
+  func cancelPendingContinuations() {
+    pendingLoginContinuation?.resume(returning: false)
+    pendingLoginContinuation = nil
+    pendingSearchContinuation?.resume()
+    pendingSearchContinuation = nil
+  }
+
   func savedCookieText() -> String {
     let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("PureMusic", isDirectory: true)
@@ -62,28 +69,60 @@ final class PlayerStore: ObservableObject {
   }
 
   func applySnapshot(_ s: PlayerSnapshot) {
-    isApplyingRemote = true
     user = s.user
     favoriteSongs = s.favoriteSongs
     searchResults = s.searchResults
     likedIds = Set(s.likedIds)
     queue = s.queue
-    currentIndex = s.currentIndex
-    currentSong = s.currentSong
-    isPlaying = s.isPlaying
-    isLoadingSong = s.isLoadingSong
-    volume = s.volume
-    playMode = PlayMode(rawValue: s.playMode) ?? .sequence
-    quality = AudioQuality(rawValue: s.quality) ?? .higher
-    actualQuality = s.actualQuality.flatMap { AudioQuality(rawValue: $0) }
-    statusMessage = s.statusMessage
     lyrics = s.lyrics
-    isLoadingLyrics = s.isLoadingLyrics
+    applyPlayback(s.playback)
+  }
+
+  func applyPlayback(_ p: PlaybackState) {
+    isApplyingRemote = true
+    currentIndex = p.currentIndex
+    currentSong = p.currentSong
+    isPlaying = p.isPlaying
+    isLoadingSong = p.isLoadingSong
+    volume = p.volume
+    playMode = PlayMode(rawValue: p.playMode) ?? .sequence
+    quality = AudioQuality(rawValue: p.quality) ?? .higher
+    actualQuality = p.actualQuality.flatMap(AudioQuality.init(rawValue:))
+    statusMessage = p.statusMessage
+    isLoadingLyrics = p.isLoadingLyrics
     isApplyingRemote = false
 
-    clock.currentTime = s.currentTime
-    clock.duration = s.duration
-    clock.currentLyricIndex = s.currentLyricIndex
+    clock.currentTime = p.currentTime
+    clock.duration = p.duration
+    if clock.currentLyricIndex != p.currentLyricIndex {
+      clock.currentLyricIndex = p.currentLyricIndex
+    }
+  }
+
+  func applyLyrics(lines: [LyricLine], currentIndex: Int, isLoading: Bool) {
+    lyrics = lines
+    isLoadingLyrics = isLoading
+    if clock.currentLyricIndex != currentIndex {
+      clock.currentLyricIndex = currentIndex
+    }
+  }
+
+  func applyLibrary(user: UserProfile?, favoriteSongs: [Song], likedIds: [Int]) {
+    self.user = user
+    self.favoriteSongs = favoriteSongs
+    self.likedIds = Set(likedIds)
+  }
+
+  func applyQueue(songs: [Song], currentIndex: Int) {
+    self.queue = songs
+    self.currentIndex = currentIndex
+  }
+
+  func applySearchResults(songs: [Song], statusMessage: String) {
+    self.searchResults = songs
+    self.statusMessage = statusMessage
+    pendingSearchContinuation?.resume()
+    pendingSearchContinuation = nil
   }
 
   func applyProgress(currentTime: Double, duration: Double, currentLyricIndex: Int) {
@@ -99,11 +138,6 @@ final class PlayerStore: ObservableObject {
     pendingLoginContinuation = nil
   }
 
-  func completeSearch() {
-    pendingSearchContinuation?.resume()
-    pendingSearchContinuation = nil
-  }
-
   // MARK: - Actions
 
   func isLiked(_ songId: Int) -> Bool {
@@ -114,26 +148,16 @@ final class PlayerStore: ObservableObject {
     ipcClient.send(.play(song: song, source: source))
   }
 
-  func togglePlay() {
-    ipcClient.send(.togglePlay)
-  }
-
-  func next() {
-    ipcClient.send(.next)
-  }
-
-  func prev() {
-    ipcClient.send(.prev)
-  }
+  func togglePlay() { ipcClient.send(.togglePlay) }
+  func next() { ipcClient.send(.next) }
+  func prev() { ipcClient.send(.prev) }
 
   func seek(to seconds: Double) {
     clock.currentTime = seconds
     ipcClient.send(.seek(seconds: seconds))
   }
 
-  func toggleMute() {
-    ipcClient.send(.toggleMute)
-  }
+  func toggleMute() { ipcClient.send(.toggleMute) }
 
   func setQuality(_ q: AudioQuality) {
     quality = q
@@ -181,7 +205,5 @@ final class PlayerStore: ObservableObject {
     }
   }
 
-  func logout() {
-    ipcClient.send(.logout)
-  }
+  func logout() { ipcClient.send(.logout) }
 }

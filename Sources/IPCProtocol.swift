@@ -1,12 +1,8 @@
 import Darwin
 import Foundation
+import os
 
-struct PlayerSnapshot: Codable {
-  let user: UserProfile?
-  let favoriteSongs: [Song]
-  let searchResults: [Song]
-  let likedIds: [Int]
-  let queue: [Song]
+struct PlaybackState: Codable {
   let currentIndex: Int
   let currentSong: Song?
   let isPlaying: Bool
@@ -18,14 +14,29 @@ struct PlayerSnapshot: Codable {
   let quality: String
   let actualQuality: String?
   let statusMessage: String
-  let lyrics: [LyricLine]
   let currentLyricIndex: Int
   let isLoadingLyrics: Bool
 }
 
+struct PlayerSnapshot: Codable {
+  let user: UserProfile?
+  let favoriteSongs: [Song]
+  let searchResults: [Song]
+  let likedIds: [Int]
+  let queue: [Song]
+  let lyrics: [LyricLine]
+  let playback: PlaybackState
+}
+
+enum PlaySource: String, Codable {
+  case favorites
+  case search
+  case queue
+}
+
 enum IPCCommand: Codable {
   case showWindow
-  case play(song: Song, list: [Song]?)
+  case play(song: Song, source: PlaySource?)
   case togglePlay
   case next
   case prev
@@ -46,24 +57,25 @@ enum IPCCommand: Codable {
 
 enum IPCEvent: Codable {
   case snapshot(PlayerSnapshot)
+  case playback(PlaybackState)
   case progress(currentTime: Double, duration: Double, currentLyricIndex: Int)
+  case lyrics(lines: [LyricLine], currentIndex: Int, isLoading: Bool)
+  case library(user: UserProfile?, favoriteSongs: [Song], likedIds: [Int])
+  case queue(songs: [Song], currentIndex: Int)
+  case searchResults(songs: [Song], statusMessage: String)
   case loginResult(ok: Bool)
-  case searchDone
   case showWindow
   case shutdown
 }
 
 enum IPCPath {
-  static var socketPath: String {
+  static let socketPath: String = {
     let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("PureMusic", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let path = dir.appendingPathComponent("ipc.sock").path
-    if path.utf8.count < 96 {
-      return path
-    }
-    return "/tmp/puremusic-\(getuid()).sock"
-  }
+    return path.utf8.count < 96 ? path : "/tmp/puremusic-\(getuid()).sock"
+  }()
 }
 
 private func makeSockAddr(_ path: String) -> sockaddr_un? {
@@ -73,9 +85,7 @@ private func makeSockAddr(_ path: String) -> sockaddr_un? {
   let maxLen = MemoryLayout.size(ofValue: addr.sun_path) - 1
   guard bytes.count <= maxLen else { return nil }
   withUnsafeMutableBytes(of: &addr.sun_path) { buf in
-    for i in 0..<bytes.count {
-      buf[i] = bytes[i]
-    }
+    for i in 0..<bytes.count { buf[i] = bytes[i] }
     buf[bytes.count] = 0
   }
   return addr
@@ -98,12 +108,31 @@ private func writeAll(fd: Int32, data: Data) -> Bool {
   }
 }
 
+private func drainLines(from buffer: inout Data, handle: (Data) -> Void) {
+  var start = buffer.startIndex
+  while let nl = buffer[start...].firstIndex(of: 0x0A) {
+    if nl > start {
+      handle(buffer[start..<nl])
+    }
+    start = buffer.index(after: nl)
+  }
+  if start > buffer.startIndex {
+    if start == buffer.endIndex {
+      buffer.removeAll(keepingCapacity: buffer.count <= 65536)
+    } else {
+      buffer.removeSubrange(buffer.startIndex..<start)
+    }
+  }
+}
+
 final class IPCSocketServer {
   private let queue = DispatchQueue(label: "com.puremusic.ipc.server")
+  private let clientCount = OSAllocatedUnfairLock<Int>(initialState: 0)
   private var listenFD: Int32 = -1
   private var acceptSource: DispatchSourceRead?
   private var clients: [Int32: DispatchSourceRead] = [:]
   private var readBuffers: [Int32: Data] = [:]
+  private var readScratch = [UInt8](repeating: 0, count: 8192)
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
@@ -112,7 +141,7 @@ final class IPCSocketServer {
   var onCommand: ((IPCCommand) -> Void)?
 
   var hasConnectedClient: Bool {
-    queue.sync { !clients.isEmpty }
+    clientCount.withLock { $0 > 0 }
   }
 
   func start() -> Bool {
@@ -122,7 +151,10 @@ final class IPCSocketServer {
     let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return false }
 
-    var addr = makeSockAddr(path)!
+    guard var addr = makeSockAddr(path) else {
+      Darwin.close(fd)
+      return false
+    }
     let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
     let bindRes = withUnsafePointer(to: &addr) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -141,12 +173,8 @@ final class IPCSocketServer {
 
     listenFD = fd
     let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-    src.setEventHandler { [weak self] in
-      self?.acceptClient()
-    }
-    src.setCancelHandler {
-      Darwin.close(fd)
-    }
+    src.setEventHandler { [weak self] in self?.acceptClient() }
+    src.setCancelHandler { Darwin.close(fd) }
     src.resume()
     acceptSource = src
     return true
@@ -158,13 +186,10 @@ final class IPCSocketServer {
 
     readBuffers[newFD] = Data()
     let src = DispatchSource.makeReadSource(fileDescriptor: newFD, queue: queue)
-    src.setEventHandler { [weak self] in
-      self?.readFromClient(fd: newFD)
-    }
-    src.setCancelHandler {
-      Darwin.close(newFD)
-    }
+    src.setEventHandler { [weak self] in self?.readFromClient(fd: newFD) }
+    src.setCancelHandler { Darwin.close(newFD) }
     clients[newFD] = src
+    clientCount.withLock { $0 = clients.count }
     src.resume()
 
     DispatchQueue.main.async { [weak self] in
@@ -173,34 +198,26 @@ final class IPCSocketServer {
   }
 
   private func readFromClient(fd: Int32) {
-    var tmp = [UInt8](repeating: 0, count: 8192)
-    let n = Darwin.read(fd, &tmp, tmp.count)
+    let n = Darwin.read(fd, &readScratch, readScratch.count)
     if n <= 0 {
       if n < 0 && errno == EINTR { return }
       closeClientLocked(fd: fd)
       if clients.isEmpty {
-        DispatchQueue.main.async { [weak self] in
-          self?.onClientDisconnected?()
-        }
+        DispatchQueue.main.async { [weak self] in self?.onClientDisconnected?() }
       }
       return
     }
     var buf = readBuffers[fd] ?? Data()
-    buf.append(tmp, count: n)
-    while let nl = buf.firstIndex(of: 0x0A) {
-      let line = buf.subdata(in: 0..<nl)
-      buf.removeSubrange(0...nl)
-      guard !line.isEmpty, let cmd = try? decoder.decode(IPCCommand.self, from: line) else { continue }
-      DispatchQueue.main.async { [weak self] in
-        self?.onCommand?(cmd)
-      }
+    buf.append(readScratch, count: n)
+    drainLines(from: &buf) { line in
+      guard let cmd = try? decoder.decode(IPCCommand.self, from: line) else { return }
+      DispatchQueue.main.async { [weak self] in self?.onCommand?(cmd) }
     }
     readBuffers[fd] = buf
   }
 
   func send(_ event: IPCEvent, to targetFD: Int32? = nil) {
-    guard var payload = try? encoder.encode(event) else { return }
-    payload.append(0x0A)
+    guard targetFD != nil || hasConnectedClient else { return }
     queue.async { [weak self] in
       guard let self else { return }
       let fds: [Int32] = if let targetFD {
@@ -208,15 +225,13 @@ final class IPCSocketServer {
       } else {
         Array(self.clients.keys)
       }
-      for fd in fds {
-        if !writeAll(fd: fd, data: payload) {
-          self.closeClientLocked(fd: fd)
-        }
+      guard !fds.isEmpty, var payload = try? self.encoder.encode(event) else { return }
+      payload.append(0x0A)
+      for fd in fds where !writeAll(fd: fd, data: payload) {
+        self.closeClientLocked(fd: fd)
       }
-      if !fds.isEmpty && self.clients.isEmpty {
-        DispatchQueue.main.async { [weak self] in
-          self?.onClientDisconnected?()
-        }
+      if self.clients.isEmpty {
+        DispatchQueue.main.async { [weak self] in self?.onClientDisconnected?() }
       }
     }
   }
@@ -224,15 +239,14 @@ final class IPCSocketServer {
   private func closeClientLocked(fd: Int32) {
     readBuffers.removeValue(forKey: fd)
     if let src = clients.removeValue(forKey: fd) {
+      clientCount.withLock { $0 = clients.count }
       src.cancel()
     }
   }
 
   func stop() {
     queue.sync {
-      for fd in Array(clients.keys) {
-        closeClientLocked(fd: fd)
-      }
+      for fd in Array(clients.keys) { closeClientLocked(fd: fd) }
       if let src = acceptSource {
         acceptSource = nil
         listenFD = -1
@@ -251,6 +265,7 @@ final class IPCSocketClient {
   private var sockFD: Int32 = -1
   private var readSource: DispatchSourceRead?
   private var readBuffer = Data()
+  private var readScratch = [UInt8](repeating: 0, count: 16384)
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
@@ -258,30 +273,27 @@ final class IPCSocketClient {
   var onDisconnected: (() -> Void)?
 
   static func sendOneShot(_ command: IPCCommand) -> Bool {
-    let path = IPCPath.socketPath
     let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return false }
     defer { Darwin.close(fd) }
 
-    guard var addr = makeSockAddr(path) else { return false }
+    guard var addr = makeSockAddr(IPCPath.socketPath) else { return false }
     let addrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
     let res = withUnsafePointer(to: &addr) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
         Darwin.connect(fd, $0, addrLen)
       }
     }
-    guard res == 0 else { return false }
-    guard var payload = try? JSONEncoder().encode(command) else { return false }
+    guard res == 0, var payload = try? JSONEncoder().encode(command) else { return false }
     payload.append(0x0A)
     return writeAll(fd: fd, data: payload)
   }
 
   func connect() -> Bool {
-    let path = IPCPath.socketPath
     let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return false }
 
-    guard var addr = makeSockAddr(path) else {
+    guard var addr = makeSockAddr(IPCPath.socketPath) else {
       Darwin.close(fd)
       return false
     }
@@ -298,49 +310,36 @@ final class IPCSocketClient {
 
     sockFD = fd
     let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-    src.setEventHandler { [weak self] in
-      self?.readIncoming(fd: fd)
-    }
-    src.setCancelHandler {
-      Darwin.close(fd)
-    }
+    src.setEventHandler { [weak self] in self?.readIncoming(fd: fd) }
+    src.setCancelHandler { Darwin.close(fd) }
     src.resume()
     readSource = src
     return true
   }
 
   private func readIncoming(fd: Int32) {
-    var tmp = [UInt8](repeating: 0, count: 16384)
-    let n = Darwin.read(fd, &tmp, tmp.count)
+    let n = Darwin.read(fd, &readScratch, readScratch.count)
     if n <= 0 {
       if n < 0 && errno == EINTR { return }
       disconnectLocked()
-      DispatchQueue.main.async { [weak self] in
-        self?.onDisconnected?()
-      }
+      DispatchQueue.main.async { [weak self] in self?.onDisconnected?() }
       return
     }
-    readBuffer.append(tmp, count: n)
-    while let nl = readBuffer.firstIndex(of: 0x0A) {
-      let line = readBuffer.subdata(in: 0..<nl)
-      readBuffer.removeSubrange(0...nl)
-      guard !line.isEmpty, let evt = try? decoder.decode(IPCEvent.self, from: line) else { continue }
-      DispatchQueue.main.async { [weak self] in
-        self?.onEvent?(evt)
-      }
+    readBuffer.append(readScratch, count: n)
+    drainLines(from: &readBuffer) { line in
+      guard let evt = try? decoder.decode(IPCEvent.self, from: line) else { return }
+      DispatchQueue.main.async { [weak self] in self?.onEvent?(evt) }
     }
   }
 
   func send(_ command: IPCCommand) {
-    guard var payload = try? encoder.encode(command) else { return }
-    payload.append(0x0A)
     queue.async { [weak self] in
-      guard let self, self.sockFD >= 0 else { return }
+      guard let self, self.sockFD >= 0,
+            var payload = try? self.encoder.encode(command) else { return }
+      payload.append(0x0A)
       if !writeAll(fd: self.sockFD, data: payload) {
         self.disconnectLocked()
-        DispatchQueue.main.async { [weak self] in
-          self?.onDisconnected?()
-        }
+        DispatchQueue.main.async { [weak self] in self?.onDisconnected?() }
       }
     }
   }
@@ -357,8 +356,6 @@ final class IPCSocketClient {
   }
 
   func disconnect() {
-    queue.sync {
-      disconnectLocked()
-    }
+    queue.sync { disconnectLocked() }
   }
 }

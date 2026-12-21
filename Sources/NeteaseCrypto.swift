@@ -5,7 +5,8 @@ import Security
 enum NeteaseCrypto {
   private static let iv = Data("0102030405060708".utf8)
   private static let presetKey = Data("0CoJUm6Qyw8W8jud".utf8)
-  private static let base62 = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+  private static let base62: [UInt8] = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".utf8)
+  private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
   private static let rsaPublicKeyDER: Data = {
     let b64 =
       "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDgtQn2JZ34ZC28NWYpAUd98iZ37BUrX/aKzmFbt7clFSs6sXqHauqKWqdtLkF2KexO40H1YTX8z2lSgBBOAxLsvaklV8k4cBFK9snQXE9/DDaFt6Rr7iVZMldczhC0JNgTz+SHXT6CBHuX3e9SdB1Ua44oncaTWz7OBGLbCiK45wIDAQAB"
@@ -54,7 +55,6 @@ enum NeteaseCrypto {
   }
 
   private static func rsaRawEncryptHex(_ reversedSecret: Data) -> String {
-    // 1024-bit RSA raw block: left-pad with zero bytes to 128 bytes
     let blockSize = SecKeyGetBlockSize(rsaPublicKey)
     var padded = Data(repeating: 0, count: max(0, blockSize - reversedSecret.count))
     padded.append(reversedSecret)
@@ -63,22 +63,25 @@ enum NeteaseCrypto {
     guard let encrypted = SecKeyCreateEncryptedData(rsaPublicKey, .rsaEncryptionRaw, padded as CFData, &err) as Data? else {
       fatalError("RSA encryption failed: \(String(describing: err?.takeRetainedValue()))")
     }
-    return encrypted.map { String(format: "%02x", $0) }.joined()
+    var out = [UInt8]()
+    out.reserveCapacity(encrypted.count * 2)
+    for byte in encrypted {
+      out.append(hexDigits[Int(byte >> 4)])
+      out.append(hexDigits[Int(byte & 0x0F)])
+    }
+    return String(decoding: out, as: UTF8.self)
   }
 
   static func weapi(_ payload: [String: Any]) -> (params: String, encSecKey: String) {
     let jsonData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
     let firstPass = aesCBCEncrypt(jsonData, key: presetKey).base64EncodedData()
 
-    var secretChars = [Character]()
-    secretChars.reserveCapacity(16)
-    for _ in 0..<16 {
-      secretChars.append(base62[Int.random(in: 0..<base62.count)])
+    var secretBytes = [UInt8](repeating: 0, count: 16)
+    for i in 0..<16 {
+      secretBytes[i] = base62[Int.random(in: 0..<base62.count)]
     }
-    let secretKey = Data(String(secretChars).utf8)
-    let secondPass = aesCBCEncrypt(firstPass, key: secretKey).base64EncodedString()
-    let reversedSecret = Data(String(secretChars.reversed()).utf8)
-    let encSecKey = rsaRawEncryptHex(reversedSecret)
+    let secondPass = aesCBCEncrypt(firstPass, key: Data(secretBytes)).base64EncodedString()
+    let encSecKey = rsaRawEncryptHex(Data(secretBytes.reversed()))
     return (secondPass, encSecKey)
   }
 }

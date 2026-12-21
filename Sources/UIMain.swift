@@ -25,7 +25,8 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     ipcClient.onEvent = { [weak self] event in
       self?.handleEvent(event)
     }
-    ipcClient.onDisconnected = {
+    ipcClient.onDisconnected = { [weak self] in
+      self?.store.cancelPendingContinuations()
       NSApp.terminate(nil)
     }
 
@@ -127,15 +128,24 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     switch event {
     case .snapshot(let snap):
       store.applySnapshot(snap)
+    case .playback(let state):
+      store.applyPlayback(state)
     case .progress(let t, let d, let lyricIdx):
       store.applyProgress(currentTime: t, duration: d, currentLyricIndex: lyricIdx)
+    case .lyrics(let lines, let idx, let loading):
+      store.applyLyrics(lines: lines, currentIndex: idx, isLoading: loading)
+    case .library(let user, let favorites, let likedIds):
+      store.applyLibrary(user: user, favoriteSongs: favorites, likedIds: likedIds)
+    case .queue(let songs, let idx):
+      store.applyQueue(songs: songs, currentIndex: idx)
+    case .searchResults(let songs, let status):
+      store.applySearchResults(songs: songs, statusMessage: status)
     case .loginResult(let ok):
       store.completeLogin(ok: ok)
-    case .searchDone:
-      store.completeSearch()
     case .showWindow:
       showMainWindow()
     case .shutdown:
+      store.cancelPendingContinuations()
       NSApp.terminate(nil)
     }
   }

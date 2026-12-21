@@ -65,37 +65,18 @@ final class ContentUIState: ObservableObject {
   private var listPulseTask: Task<Void, Never>?
   private var queuePulseTask: Task<Void, Never>?
 
-  func pulseListSong(_ id: Int) {
-    listPulseTask?.cancel()
-    withAnimation(.easeOut(duration: 0.18)) {
-      highlightedSongId = id
-    }
-    listPulseTask = Task { @MainActor [weak self] in
+  private func pulseSong(_ keyPath: ReferenceWritableKeyPath<ContentUIState, Int?>, task: ReferenceWritableKeyPath<ContentUIState, Task<Void, Never>?>, id: Int) {
+    self[keyPath: task]?.cancel()
+    withAnimation(.easeOut(duration: 0.18)) { self[keyPath: keyPath] = id }
+    self[keyPath: task] = Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: 720_000_000)
-      guard !Task.isCancelled else { return }
-      withAnimation(.easeOut(duration: 0.35)) {
-        if self?.highlightedSongId == id {
-          self?.highlightedSongId = nil
-        }
-      }
+      guard !Task.isCancelled, let self, self[keyPath: keyPath] == id else { return }
+      withAnimation(.easeOut(duration: 0.35)) { self[keyPath: keyPath] = nil }
     }
   }
 
-  func pulseQueueSong(_ id: Int) {
-    queuePulseTask?.cancel()
-    withAnimation(.easeOut(duration: 0.18)) {
-      highlightedQueueSongId = id
-    }
-    queuePulseTask = Task { @MainActor [weak self] in
-      try? await Task.sleep(nanoseconds: 720_000_000)
-      guard !Task.isCancelled else { return }
-      withAnimation(.easeOut(duration: 0.35)) {
-        if self?.highlightedQueueSongId == id {
-          self?.highlightedQueueSongId = nil
-        }
-      }
-    }
-  }
+  func pulseListSong(_ id: Int) { pulseSong(\.highlightedSongId, task: \.listPulseTask, id: id) }
+  func pulseQueueSong(_ id: Int) { pulseSong(\.highlightedQueueSongId, task: \.queuePulseTask, id: id) }
 
   func showHUD(icon: String, progress: Double? = nil, label: String? = nil) {
     hudDismissTask?.cancel()
@@ -113,65 +94,21 @@ final class ContentUIState: ObservableObject {
     }
   }
 
-  func setVolumeHover(_ hovering: Bool) {
-    volumeHoverTask?.cancel()
-    volumeHoverTask = nil
-    if hovering {
-      guard !showVolumePopover else { return }
-      volumeHoverTask = Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        guard !Task.isCancelled else { return }
-        self?.showVolumePopover = true
-      }
-    } else {
-      guard showVolumePopover else { return }
-      volumeHoverTask = Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: 180_000_000)
-        guard !Task.isCancelled else { return }
-        self?.showVolumePopover = false
-      }
+  private func schedulePopover(_ keyPath: ReferenceWritableKeyPath<ContentUIState, Bool>, task: ReferenceWritableKeyPath<ContentUIState, Task<Void, Never>?>, hovering: Bool) {
+    self[keyPath: task]?.cancel()
+    self[keyPath: task] = nil
+    guard self[keyPath: keyPath] != hovering else { return }
+    let delay: UInt64 = hovering ? 300_000_000 : 180_000_000
+    self[keyPath: task] = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: delay)
+      guard !Task.isCancelled else { return }
+      self?[keyPath: keyPath] = hovering
     }
   }
 
-  func setQualityHover(_ hovering: Bool) {
-    qualityHoverTask?.cancel()
-    qualityHoverTask = nil
-    if hovering {
-      guard !showQualityPopover else { return }
-      qualityHoverTask = Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        guard !Task.isCancelled else { return }
-        self?.showQualityPopover = true
-      }
-    } else {
-      guard showQualityPopover else { return }
-      qualityHoverTask = Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: 180_000_000)
-        guard !Task.isCancelled else { return }
-        self?.showQualityPopover = false
-      }
-    }
-  }
-
-  func setPlayModeHover(_ hovering: Bool) {
-    playModeHoverTask?.cancel()
-    playModeHoverTask = nil
-    if hovering {
-      guard !showPlayModePopover else { return }
-      playModeHoverTask = Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        guard !Task.isCancelled else { return }
-        self?.showPlayModePopover = true
-      }
-    } else {
-      guard showPlayModePopover else { return }
-      playModeHoverTask = Task { @MainActor [weak self] in
-        try? await Task.sleep(nanoseconds: 180_000_000)
-        guard !Task.isCancelled else { return }
-        self?.showPlayModePopover = false
-      }
-    }
-  }
+  func setVolumeHover(_ hovering: Bool) { schedulePopover(\.showVolumePopover, task: \.volumeHoverTask, hovering: hovering) }
+  func setQualityHover(_ hovering: Bool) { schedulePopover(\.showQualityPopover, task: \.qualityHoverTask, hovering: hovering) }
+  func setPlayModeHover(_ hovering: Bool) { schedulePopover(\.showPlayModePopover, task: \.playModeHoverTask, hovering: hovering) }
 }
 
 private struct PressScaleButtonStyle: ButtonStyle {
@@ -1951,36 +1888,29 @@ private struct SongRow: View, Equatable {
 }
 
 private final class HideScrollbarsNSView: NSView {
+  private weak var configuredScrollView: NSScrollView?
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    configuredScrollView = nil
     hideEnclosingScrollbars()
-    DispatchQueue.main.async { [weak self] in
-      self?.hideEnclosingScrollbars()
-    }
+    DispatchQueue.main.async { [weak self] in self?.hideEnclosingScrollbars() }
   }
 
   override func layout() {
     super.layout()
-    hideEnclosingScrollbars()
+    if configuredScrollView == nil { hideEnclosingScrollbars() }
   }
 
   private func hideEnclosingScrollbars() {
     var cur: NSView? = superview
     while let v = cur {
       if let sv = v as? NSScrollView {
+        configuredScrollView = sv
         var changed = false
-        if sv.scrollerStyle != .overlay {
-          sv.scrollerStyle = .overlay
-          changed = true
-        }
-        if sv.hasVerticalScroller {
-          sv.hasVerticalScroller = false
-          changed = true
-        }
-        if sv.hasHorizontalScroller {
-          sv.hasHorizontalScroller = false
-          changed = true
-        }
+        if sv.scrollerStyle != .overlay { sv.scrollerStyle = .overlay; changed = true }
+        if sv.hasVerticalScroller { sv.hasVerticalScroller = false; changed = true }
+        if sv.hasHorizontalScroller { sv.hasHorizontalScroller = false; changed = true }
         sv.verticalScroller?.alphaValue = 0
         sv.verticalScroller?.isHidden = true
         sv.horizontalScroller?.alphaValue = 0
