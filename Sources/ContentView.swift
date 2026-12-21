@@ -153,6 +153,14 @@ struct ContentView: View {
 
   var body: some View {
     ZStack(alignment: .bottom) {
+      if ui.showLyricDrawer {
+        AmbientCoverBackdrop(loader: ui.ambientCover, url: engine.currentSong?.coverThumbURL)
+          .ignoresSafeArea()
+          .allowsHitTesting(false)
+          .transition(.opacity)
+          .zIndex(0)
+      }
+
       VStack(spacing: 0) {
         ZStack(alignment: .trailing) {
           VStack(spacing: 0) {
@@ -167,12 +175,14 @@ struct ContentView: View {
             Divider().opacity(0.45)
             mainListArea
           }
+          .opacity(ui.showLyricDrawer ? 0 : 1)
+          .allowsHitTesting(!ui.showLyricDrawer)
           .zIndex(0)
 
           if ui.showLyricDrawer {
             lyricDrawer
               .zIndex(1)
-              .transition(.move(edge: .bottom).combined(with: .opacity))
+              .transition(.opacity.combined(with: .move(edge: .bottom)))
           }
           if ui.showQueueDrawer {
             QueueDrawerView(engine: engine, ui: ui, hover: ui.hover)
@@ -184,11 +194,12 @@ struct ContentView: View {
         .clipped()
         .zIndex(0)
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: ui.showQueueDrawer)
-        .animation(.spring(response: 0.32, dampingFraction: 0.9), value: ui.showLyricDrawer)
+        .animation(.spring(response: 0.34, dampingFraction: 0.90), value: ui.showLyricDrawer)
 
-        BottomPlayBarView(engine: engine, ui: ui, hover: ui.hover)
+        BottomPlayBarView(engine: engine, ui: ui, hover: ui.hover, immersive: ui.showLyricDrawer)
           .zIndex(10)
       }
+      .zIndex(1)
 
       if let icon = ui.hudIcon {
         ActionHUDView(icon: icon, progress: ui.hudProgress, label: ui.hudLabel)
@@ -199,6 +210,7 @@ struct ContentView: View {
       }
     }
     .background(WindowVibrancyView())
+    .animation(.easeInOut(duration: 0.30), value: ui.showLyricDrawer)
     .animation(.spring(response: 0.24, dampingFraction: 0.85), value: ui.hudIcon)
     .ignoresSafeArea(.container, edges: .top)
     .frame(minWidth: 760, minHeight: 520)
@@ -285,74 +297,81 @@ struct ContentView: View {
       }
       .padding(.leading, 84)
       .padding(.trailing, 12)
-      .padding(.top, 3)
-      .padding(.bottom, 5)
+      .padding(.top, 4)
+      .padding(.bottom, 4)
 
-      HStack(spacing: 12) {
-        VStack(spacing: 12) {
-          LyricStageCoverView(
-            url: engine.currentSong?.coverLargeURL,
-            songId: engine.currentSong?.id,
-            isPlaying: engine.isPlaying,
-            hover: ui.hover,
-            onTogglePlay: { engine.togglePlay() }
-          )
+      GeometryReader { geo in
+        let coverSize = min(max(min(geo.size.width * 0.28, geo.size.height * 0.50), 220), 360)
+        let isWide = geo.size.width >= 1040
+        let colSpacing = max(32, min(geo.size.width * 0.06, 72))
+        let stageMaxW = min(geo.size.width - 48, 1180)
 
-          VStack(spacing: 4) {
-            Text(engine.currentSong?.name ?? "")
-              .font(.system(size: 16, weight: .semibold))
-              .lineLimit(2)
-              .multilineTextAlignment(.center)
-            Text(engine.currentSong?.artist ?? "")
-              .font(.system(size: 12.5))
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-          }
-          .padding(.horizontal, 8)
+        HStack(spacing: colSpacing) {
+          VStack(spacing: 16) {
+            LyricStageCoverView(
+              url: engine.currentSong?.coverLargeURL,
+              songId: engine.currentSong?.id,
+              size: coverSize,
+              isPlaying: engine.isPlaying,
+              hover: ui.hover,
+              onTogglePlay: { engine.togglePlay() }
+            )
 
-          if let song = engine.currentSong {
-            HStack(spacing: 8) {
-              Button {
-                engine.toggleLike(song)
-              } label: {
-                AppIcon(glyph: engine.isLiked(song.id) ? .heartFill : .heartLine, size: 15)
-                  .foregroundStyle(engine.isLiked(song.id) ? Color.red : Color.primary.opacity(0.75))
-                  .frame(width: 28, height: 24)
-                  .background(Color.primary.opacity(0.07))
+            VStack(spacing: 5) {
+              Text(engine.currentSong?.name ?? "")
+                .font(.system(size: isWide ? 21 : 17, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+              Text(engine.currentSong?.artist ?? "")
+                .font(.system(size: isWide ? 14 : 12.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.66))
+                .lineLimit(1)
+            }
+            .frame(maxWidth: coverSize + 24)
+
+            if let song = engine.currentSong {
+              HStack(spacing: 8) {
+                Button {
+                  engine.toggleLike(song)
+                } label: {
+                  AppIcon(glyph: engine.isLiked(song.id) ? .heartFill : .heartLine, size: 15)
+                    .foregroundStyle(engine.isLiked(song.id) ? Color.red : Color.white.opacity(0.78))
+                    .frame(width: 30, height: 24)
+                    .background(Color.white.opacity(0.11))
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(PressScaleButtonStyle())
+
+                Text((engine.actualQuality ?? engine.quality).label)
+                  .font(.system(size: 10.5, weight: .medium))
+                  .foregroundStyle(.white.opacity(0.72))
+                  .padding(.horizontal, 9)
+                  .frame(height: 24)
+                  .background(Color.white.opacity(0.11))
                   .clipShape(Capsule())
               }
-              .buttonStyle(PressScaleButtonStyle())
-
-              Text((engine.actualQuality ?? engine.quality).label)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(Color.primary.opacity(0.07))
-                .clipShape(Capsule())
             }
           }
-        }
-        .frame(width: 280)
-        .padding(12)
+          .frame(width: coverSize + 24)
 
-        LyricScrollView(
-          clock: engine.clock,
-          hover: ui.hover,
-          lyrics: engine.lyrics,
-          isLoadingLyrics: engine.isLoadingLyrics,
-          onSeek: { engine.seek(to: $0) }
-        )
+          LyricScrollView(
+            clock: engine.clock,
+            hover: ui.hover,
+            lyrics: engine.lyrics,
+            isLoadingLyrics: engine.isLoadingLyrics,
+            isWide: isWide,
+            viewportHeight: geo.size.height,
+            onSeek: { engine.seek(to: $0) }
+          )
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .clipped()
+        }
+        .frame(maxWidth: stageMaxW, maxHeight: .infinity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
       }
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(
-      AmbientCoverBackdrop(loader: ui.ambientCover, url: engine.currentSong?.coverThumbURL)
-        .allowsHitTesting(false)
-    )
     .clipped()
   }
 
@@ -668,12 +687,12 @@ private struct LyricCloseButton: View {
   var body: some View {
     Button(action: action) {
       AppIcon(glyph: .close, size: 14)
-        .foregroundStyle(.secondary)
-        .frame(width: 24, height: 24)
+        .foregroundStyle(.white.opacity(0.82))
+        .frame(width: 26, height: 26)
         .background(
           hover.control == "lyric.close"
-            ? Color.primary.opacity(0.14)
-            : Color.primary.opacity(0.07)
+            ? Color.white.opacity(0.22)
+            : Color.white.opacity(0.11)
         )
         .clipShape(Circle())
     }
@@ -984,68 +1003,90 @@ private struct BottomPlayBarView: View {
   @ObservedObject var engine: PlayerStore
   @ObservedObject var ui: ContentUIState
   @ObservedObject var hover: HoverStore
+  var immersive: Bool = false
+
+  private var iconTint: Color { immersive ? .white.opacity(0.86) : .primary.opacity(0.84) }
+  private var hoverBg: Color { immersive ? .white.opacity(0.14) : .primary.opacity(0.08) }
 
   var body: some View {
     VStack(spacing: 0) {
-      PlaybackProgressBarView(clock: engine.clock) { seconds in
+      PlaybackProgressBarView(clock: engine.clock, immersive: immersive) { seconds in
         engine.seek(to: seconds)
       }
 
       HStack(spacing: 12) {
-        HStack(spacing: 10) {
-          ZStack {
-            Color.primary.opacity(0.08)
-            AppIcon(glyph: .music, size: 18).foregroundStyle(.secondary)
-            CachedCoverView(url: engine.currentSong?.coverThumbURL, cornerRadius: 8)
-              .id(engine.currentSong?.id)
-              .transition(.opacity)
-            if engine.currentSong != nil && hover.bottomCover {
-              Color.black.opacity(0.42)
-              Image(systemName: ui.showLyricDrawer ? "chevron.down" : "chevron.up")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-                .transition(.opacity)
+        Group {
+          if immersive {
+            Button {
+              ui.showLyricDrawer = false
+            } label: {
+              Image(systemName: "chevron.down")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.75))
+                .frame(width: 30, height: 30)
+                .background(hover.control == "bar.exit" ? Color.white.opacity(0.14) : Color.white.opacity(0.07))
+                .clipShape(Circle())
             }
-          }
-          .animation(.easeInOut(duration: 0.22), value: engine.currentSong?.id)
-          .frame(width: 44, height: 44)
-          .clipShape(RoundedRectangle(cornerRadius: 8))
-          .overlay(
-            RoundedRectangle(cornerRadius: 8)
-              .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
-          )
+            .buttonStyle(PressScaleButtonStyle())
+            .onHover { hover.setControl("bar.exit", $0) }
+            .help("退出歌词 (Esc)")
+          } else {
+            HStack(spacing: 10) {
+              ZStack {
+                Color.primary.opacity(0.08)
+                AppIcon(glyph: .music, size: 18).foregroundStyle(.secondary)
+                CachedCoverView(url: engine.currentSong?.coverThumbURL, cornerRadius: 8)
+                  .id(engine.currentSong?.id)
+                  .transition(.opacity)
+                if engine.currentSong != nil && hover.bottomCover {
+                  Color.black.opacity(0.42)
+                  Image(systemName: "chevron.up")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .transition(.opacity)
+                }
+              }
+              .animation(.easeInOut(duration: 0.22), value: engine.currentSong?.id)
+              .frame(width: 44, height: 44)
+              .clipShape(RoundedRectangle(cornerRadius: 8))
+              .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                  .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+              )
 
-          VStack(alignment: .leading, spacing: 3) {
-            Text(engine.currentSong?.name ?? "PureMusic")
-              .font(.system(size: 13, weight: .medium))
-              .lineLimit(1)
-            Text(engine.currentSong?.artist ?? "")
-              .font(.system(size: 11))
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
+              VStack(alignment: .leading, spacing: 3) {
+                Text(engine.currentSong?.name ?? "PureMusic")
+                  .font(.system(size: 13, weight: .medium))
+                  .lineLimit(1)
+                Text(engine.currentSong?.artist ?? "")
+                  .font(.system(size: 11))
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+              }
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering in
+              withAnimation(.easeOut(duration: 0.14)) {
+                hover.bottomCover = hovering
+              }
+            }
+            .onTapGesture {
+              guard engine.currentSong != nil else { return }
+              ui.showLyricDrawer.toggle()
+            }
+            .help("歌词 (⌘L)")
           }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .onHover { hovering in
-          withAnimation(.easeOut(duration: 0.14)) {
-            hover.bottomCover = hovering
-          }
-        }
-        .onTapGesture {
-          guard engine.currentSong != nil else { return }
-          ui.showLyricDrawer.toggle()
-        }
-        .help("歌词 (⌘L)")
 
         Spacer()
 
         HStack(spacing: 12) {
           Button { engine.prev() } label: {
             AppIcon(glyph: .prev, size: 20)
-              .foregroundStyle(.primary.opacity(0.88))
+              .foregroundStyle(iconTint)
               .frame(width: 32, height: 32)
-              .background(hover.control == "bar.prev" ? Color.primary.opacity(0.08) : Color.clear)
+              .background(hover.control == "bar.prev" ? hoverBg : Color.clear)
               .clipShape(Circle())
           }
           .buttonStyle(PressScaleButtonStyle())
@@ -1057,35 +1098,43 @@ private struct BottomPlayBarView: View {
             ZStack {
               Circle()
                 .fill(
-                  active
-                    ? Color.accentColor.opacity(hover.control == "bar.play" ? 0.92 : 1.0)
-                    : Color.primary.opacity(hover.control == "bar.play" ? 0.15 : 0.09)
+                  immersive
+                    ? (active
+                        ? Color.white.opacity(hover.control == "bar.play" ? 0.90 : 1.0)
+                        : Color.white.opacity(hover.control == "bar.play" ? 0.24 : 0.16))
+                    : (active
+                        ? Color.accentColor.opacity(hover.control == "bar.play" ? 0.92 : 1.0)
+                        : Color.primary.opacity(hover.control == "bar.play" ? 0.15 : 0.09))
                 )
                 .shadow(
-                  color: active ? Color.accentColor.opacity(0.30) : Color.clear,
+                  color: active ? (immersive ? Color.white.opacity(0.22) : Color.accentColor.opacity(0.30)) : Color.clear,
                   radius: 8,
                   y: 2
                 )
               if engine.isLoadingSong {
                 ProgressView()
                   .controlSize(.small)
-                  .tint(active ? .white : .primary)
+                  .tint(immersive ? (active ? .black : .white) : (active ? .white : .primary))
               } else {
                 AppIcon(glyph: active ? .pause : .play, size: 21)
-                  .foregroundStyle(active ? Color.white : Color.primary)
+                  .foregroundStyle(
+                    immersive
+                      ? (active ? Color.black.opacity(0.88) : Color.white)
+                      : (active ? Color.white : Color.primary)
+                  )
                   .offset(x: active ? 0 : 1)
               }
             }
-            .frame(width: 36, height: 36)
+            .frame(width: 38, height: 38)
           }
           .buttonStyle(PressScaleButtonStyle())
           .onHover { hover.setControl("bar.play", $0) }
 
           Button { engine.next() } label: {
             AppIcon(glyph: .next, size: 20)
-              .foregroundStyle(.primary.opacity(0.88))
+              .foregroundStyle(iconTint)
               .frame(width: 32, height: 32)
-              .background(hover.control == "bar.next" ? Color.primary.opacity(0.08) : Color.clear)
+              .background(hover.control == "bar.next" ? hoverBg : Color.clear)
               .clipShape(Circle())
           }
           .buttonStyle(PressScaleButtonStyle())
@@ -1097,11 +1146,11 @@ private struct BottomPlayBarView: View {
           } label: {
             Image(systemName: engine.volume == 0 ? "speaker.slash.fill" : (engine.volume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"))
               .font(.system(size: 14.5, weight: .medium))
-              .foregroundStyle(.primary.opacity(0.82))
+              .foregroundStyle(iconTint)
               .frame(width: 30, height: 30)
               .background(
                 (hover.control == "bar.vol" || ui.showVolumePopover)
-                  ? Color.primary.opacity(0.08)
+                  ? hoverBg
                   : Color.clear
               )
               .clipShape(Circle())
@@ -1133,47 +1182,49 @@ private struct BottomPlayBarView: View {
         Spacer()
 
         HStack(spacing: 8) {
-          Text((engine.actualQuality ?? engine.quality).label)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.primary.opacity(0.85))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
-            .background(
-              (hover.control == "bar.quality" || ui.showQualityPopover)
-                ? Color.primary.opacity(0.08)
-                : Color.clear
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            .overlay(
-              RoundedRectangle(cornerRadius: 5)
-                .stroke(Color.primary.opacity(0.22), lineWidth: 1)
-            )
-            .contentShape(Rectangle())
-            .onTapGesture {
-              ui.showQualityPopover.toggle()
-            }
-            .onHover { hovering in
-              hover.setControl("bar.quality", hovering)
-              ui.setQualityHover(hovering)
-            }
-            .overlay(alignment: .bottom) {
-              if ui.showQualityPopover {
-                qualityPopover
-                  .offset(y: -32)
-                  .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
+          if !immersive {
+            Text((engine.actualQuality ?? engine.quality).label)
+              .font(.system(size: 11, weight: .medium))
+              .foregroundStyle(.primary.opacity(0.85))
+              .padding(.horizontal, 7)
+              .padding(.vertical, 2.5)
+              .background(
+                (hover.control == "bar.quality" || ui.showQualityPopover)
+                  ? Color.primary.opacity(0.08)
+                  : Color.clear
+              )
+              .clipShape(RoundedRectangle(cornerRadius: 5))
+              .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                  .stroke(Color.primary.opacity(0.22), lineWidth: 1)
+              )
+              .contentShape(Rectangle())
+              .onTapGesture {
+                ui.showQualityPopover.toggle()
               }
-            }
-            .animation(.easeOut(duration: 0.14), value: ui.showQualityPopover)
+              .onHover { hovering in
+                hover.setControl("bar.quality", hovering)
+                ui.setQualityHover(hovering)
+              }
+              .overlay(alignment: .bottom) {
+                if ui.showQualityPopover {
+                  qualityPopover
+                    .offset(y: -32)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
+                }
+              }
+              .animation(.easeOut(duration: 0.14), value: ui.showQualityPopover)
+          }
 
           Button {
             engine.playMode = engine.playMode.next()
           } label: {
             AppIcon(glyph: playModeGlyph(engine.playMode), size: 18)
-              .foregroundStyle(.primary.opacity(0.82))
+              .foregroundStyle(iconTint)
               .frame(width: 28, height: 28)
               .background(
                 (hover.control == "bar.mode" || ui.showPlayModePopover)
-                  ? Color.primary.opacity(0.08)
+                  ? hoverBg
                   : Color.clear
               )
               .clipShape(Circle())
@@ -1193,14 +1244,14 @@ private struct BottomPlayBarView: View {
           }
           .animation(.easeOut(duration: 0.14), value: ui.showPlayModePopover)
 
-          if let current = engine.currentSong {
+          if !immersive, let current = engine.currentSong {
             Button {
               engine.toggleLike(current)
             } label: {
               AppIcon(glyph: engine.isLiked(current.id) ? .heartFill : .heartLine, size: 18)
-                .foregroundStyle(engine.isLiked(current.id) ? Color.red : Color.primary.opacity(0.82))
+                .foregroundStyle(engine.isLiked(current.id) ? Color.red : iconTint)
                 .frame(width: 28, height: 28)
-                .background(hover.control == "bar.like" ? Color.primary.opacity(0.08) : Color.clear)
+                .background(hover.control == "bar.like" ? hoverBg : Color.clear)
                 .clipShape(Circle())
                 .contentShape(Circle())
             }
@@ -1212,12 +1263,16 @@ private struct BottomPlayBarView: View {
             ui.showQueueDrawer.toggle()
           } label: {
             AppIcon(glyph: .list, size: 18)
-              .foregroundStyle(ui.showQueueDrawer ? Color.accentColor : Color.primary.opacity(0.82))
+              .foregroundStyle(
+                ui.showQueueDrawer
+                  ? (immersive ? Color.white : Color.accentColor)
+                  : iconTint
+              )
               .frame(width: 28, height: 28)
               .background(
                 ui.showQueueDrawer
-                  ? Color.accentColor.opacity(0.14)
-                  : (hover.control == "bar.queue" ? Color.primary.opacity(0.08) : Color.clear)
+                  ? (immersive ? Color.white.opacity(0.20) : Color.accentColor.opacity(0.14))
+                  : (hover.control == "bar.queue" ? hoverBg : Color.clear)
               )
               .clipShape(Circle())
               .contentShape(Circle())
@@ -1228,14 +1283,20 @@ private struct BottomPlayBarView: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
       }
-      .padding(.horizontal, 12)
+      .padding(.horizontal, immersive ? 20 : 12)
       .frame(height: 62)
     }
-    .background(.bar)
+    .background {
+      if !immersive {
+        Rectangle().fill(.bar)
+      }
+    }
     .overlay(alignment: .top) {
-      Rectangle()
-        .fill(Color.primary.opacity(0.08))
-        .frame(height: 0.5)
+      if !immersive {
+        Rectangle()
+          .fill(Color.primary.opacity(0.08))
+          .frame(height: 0.5)
+      }
     }
   }
 
@@ -1377,6 +1438,7 @@ private struct BottomPlayBarView: View {
 
 private struct PlaybackProgressBarView: View {
   @ObservedObject var clock: PlaybackClock
+  var immersive: Bool = false
   let onSeek: (Double) -> Void
 
   var body: some View {
@@ -1385,28 +1447,29 @@ private struct PlaybackProgressBarView: View {
         let progress = clock.duration > 0 ? min(max(clock.currentTime / clock.duration, 0), 1) : 0
         let displayedProgress = clock.draggingProgress ?? progress
         let active = clock.isHoveringScrubber || clock.draggingProgress != nil
-        let trackH: CGFloat = active ? 5 : 3
+        let trackH: CGFloat = active ? 5 : (immersive ? 3.5 : 3)
         let thumbX = geo.size.width * displayedProgress
         let previewRatio = clock.draggingProgress ?? clock.hoverProgress
+        let radius: CGFloat = immersive ? 3 : 0
 
         ZStack(alignment: .leading) {
           Color.clear
             .frame(height: 12)
 
-          Rectangle()
-            .fill(Color.primary.opacity(0.10))
+          RoundedRectangle(cornerRadius: radius)
+            .fill(immersive ? Color.white.opacity(0.18) : Color.primary.opacity(0.10))
             .frame(height: trackH)
             .frame(maxHeight: .infinity, alignment: .top)
 
           if let hoverP = clock.hoverProgress, clock.draggingProgress == nil, clock.duration > 0 {
-            Rectangle()
-              .fill(Color.primary.opacity(0.16))
+            RoundedRectangle(cornerRadius: radius)
+              .fill(immersive ? Color.white.opacity(0.28) : Color.primary.opacity(0.16))
               .frame(width: max(0, geo.size.width * hoverP), height: trackH)
               .frame(maxHeight: .infinity, alignment: .top)
           }
 
-          Rectangle()
-            .fill(Color.accentColor)
+          RoundedRectangle(cornerRadius: radius)
+            .fill(immersive ? Color.white.opacity(0.92) : Color.accentColor)
             .frame(width: max(0, thumbX), height: trackH)
             .frame(maxHeight: .infinity, alignment: .top)
 
@@ -1471,6 +1534,7 @@ private struct PlaybackProgressBarView: View {
         )
       }
       .frame(height: 8)
+      .padding(.horizontal, immersive ? 20 : 0)
 
       HStack {
         let previewTime = clock.draggingProgress.map { $0 * clock.duration } ?? clock.currentTime
@@ -1479,9 +1543,9 @@ private struct PlaybackProgressBarView: View {
         Text(clock.duration > 0 ? formatTime(clock.duration) : "00:00")
       }
       .font(.system(size: 10, design: .monospaced))
-      .foregroundStyle(.secondary.opacity(0.82))
-      .padding(.horizontal, 12)
-      .padding(.top, 1)
+      .foregroundStyle(immersive ? Color.white.opacity(0.58) : Color.secondary.opacity(0.82))
+      .padding(.horizontal, immersive ? 20 : 12)
+      .padding(.top, 2)
     }
   }
 }
@@ -1491,64 +1555,74 @@ private struct LyricScrollView: View {
   @ObservedObject var hover: HoverStore
   let lyrics: [LyricLine]
   let isLoadingLyrics: Bool
+  let isWide: Bool
+  let viewportHeight: CGFloat
   let onSeek: (Double) -> Void
 
   var body: some View {
     if isLoadingLyrics {
       ProgressView()
+        .tint(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if lyrics.isEmpty {
-      AppIcon(glyph: .music, size: 32)
-        .foregroundStyle(.secondary.opacity(0.32))
+      AppIcon(glyph: .music, size: 36)
+        .foregroundStyle(.white.opacity(0.28))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
+      let edgePad = max(120, viewportHeight * 0.36)
+      let isBrowsing = hover.lyricId != nil
       ScrollViewReader { proxy in
         ScrollView(showsIndicators: false) {
-          LazyVStack(alignment: .leading, spacing: 6) {
-            Color.clear.frame(height: 110)
+          LazyVStack(alignment: .leading, spacing: isWide ? 14 : 10) {
+            Color.clear.frame(height: edgePad)
             ForEach(lyrics) { line in
               let active = line.id == clock.currentLyricIndex
               let hovered = hover.lyricId == line.id
-              HStack(alignment: .center, spacing: 8) {
-                Capsule()
-                  .fill(active ? Color.accentColor : Color.clear)
-                  .frame(width: 3, height: active ? 18 : 0)
+              let dist = clock.currentLyricIndex >= 0 ? abs(line.id - clock.currentLyricIndex) : 0
+              let idleOpacity = max(0.24, 0.48 - Double(max(0, dist - 1)) * 0.06)
+              let blurRadius: CGFloat = (active || isBrowsing || dist <= 1) ? 0 : min(CGFloat(dist - 1) * 0.6, 2.0)
 
-                VStack(alignment: .leading, spacing: 3) {
+              HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
                   Text(line.text)
-                    .font(.system(size: active ? 18 : 15.5, weight: active ? .semibold : .regular))
+                    .font(.system(size: active ? (isWide ? 28 : 23) : (isWide ? 22 : 18), weight: active ? .bold : .semibold))
                     .foregroundStyle(
                       active
-                        ? Color.primary
-                        : (hovered ? Color.primary.opacity(0.86) : Color.secondary.opacity(0.56))
+                        ? Color.white
+                        : (hovered ? Color.white.opacity(0.86) : Color.white.opacity(idleOpacity))
                     )
+                    .shadow(color: active ? Color.white.opacity(0.22) : .clear, radius: 10)
                     .fixedSize(horizontal: false, vertical: true)
                   if !line.translation.isEmpty {
                     Text(line.translation)
-                      .font(.system(size: active ? 13 : 12))
+                      .font(.system(size: active ? (isWide ? 16 : 14) : (isWide ? 14 : 12.5), weight: .medium))
                       .foregroundStyle(
                         active
-                          ? Color.secondary.opacity(0.9)
-                          : (hovered ? Color.secondary.opacity(0.74) : Color.secondary.opacity(0.42))
+                          ? Color.white.opacity(0.76)
+                          : (hovered ? Color.white.opacity(0.64) : Color.white.opacity(idleOpacity * 0.78))
                       )
                       .fixedSize(horizontal: false, vertical: true)
                   }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .blur(radius: blurRadius)
 
                 Text(formatTime(line.time))
-                  .font(.system(size: 10.5, design: .monospaced))
-                  .foregroundStyle(.secondary.opacity(0.75))
-                  .frame(width: 38, alignment: .trailing)
+                  .font(.system(size: 11, weight: .medium, design: .monospaced))
+                  .foregroundStyle(.white.opacity(0.62))
+                  .frame(width: 42, alignment: .trailing)
                   .opacity(hovered && !active ? 1 : 0)
+                  .transaction { $0.animation = nil }
               }
-              .padding(.leading, 6)
-              .padding(.trailing, 10)
-              .padding(.vertical, 6)
-              .background(hovered ? Color.primary.opacity(0.06) : Color.clear)
-              .clipShape(RoundedRectangle(cornerRadius: 8))
+              .padding(.horizontal, 12)
+              .padding(.vertical, 8)
+              .background(
+                RoundedRectangle(cornerRadius: 10)
+                  .fill(hovered ? Color.white.opacity(0.09) : Color.clear)
+                  .transaction { $0.animation = nil }
+              )
               .contentShape(Rectangle())
-              .animation(.easeOut(duration: 0.22), value: active)
+              .animation(.easeOut(duration: 0.26), value: active)
               .onHover { isHover in
                 if isHover {
                   hover.lyricId = line.id
@@ -1562,9 +1636,9 @@ private struct LyricScrollView: View {
               }
               .id(line.id)
             }
-            Color.clear.frame(height: 140)
+            Color.clear.frame(height: edgePad)
           }
-          .padding(.horizontal, 12)
+          .padding(.horizontal, 8)
           .background(HideScrollbarsAnchor())
         }
         .onHover { inside in
@@ -1577,8 +1651,8 @@ private struct LyricScrollView: View {
           LinearGradient(
             stops: [
               .init(color: .clear, location: 0.0),
-              .init(color: .black, location: 0.10),
-              .init(color: .black, location: 0.88),
+              .init(color: .black, location: 0.14),
+              .init(color: .black, location: 0.84),
               .init(color: .clear, location: 1.0)
             ],
             startPoint: .top,
@@ -1587,7 +1661,7 @@ private struct LyricScrollView: View {
         )
         .onChange(of: clock.currentLyricIndex) { _, newIdx in
           guard newIdx >= 0, hover.lyricId == nil else { return }
-          withAnimation(.easeOut(duration: 0.28)) {
+          withAnimation(.easeOut(duration: 0.32)) {
             proxy.scrollTo(newIdx, anchor: .center)
           }
         }
@@ -1792,15 +1866,17 @@ private final class HideScrollbarsNSView: NSView {
 private struct LyricStageCoverView: View {
   let url: URL?
   let songId: Int?
+  let size: CGFloat
   let isPlaying: Bool
   @ObservedObject var hover: HoverStore
   let onTogglePlay: () -> Void
 
   var body: some View {
+    let radius: CGFloat = size >= 300 ? 18 : 14
     ZStack {
-      Color.primary.opacity(0.08)
-      AppIcon(glyph: .music, size: 48).foregroundStyle(.secondary.opacity(0.45))
-      CachedCoverView(url: url, cornerRadius: 14)
+      Color.white.opacity(0.08)
+      AppIcon(glyph: .music, size: 52).foregroundStyle(.white.opacity(0.35))
+      CachedCoverView(url: url, cornerRadius: radius)
         .id(songId)
         .transition(.opacity)
       if songId != nil && hover.lyricCover {
@@ -1809,34 +1885,34 @@ private struct LyricStageCoverView: View {
         ZStack {
           Circle()
             .fill(.ultraThinMaterial)
-            .frame(width: 48, height: 48)
-            .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 0.5))
-          AppIcon(glyph: isPlaying ? .pause : .play, size: 22)
+            .frame(width: 54, height: 54)
+            .overlay(Circle().stroke(Color.white.opacity(0.30), lineWidth: 0.5))
+          AppIcon(glyph: isPlaying ? .pause : .play, size: 24)
             .foregroundStyle(.white)
             .offset(x: isPlaying ? 0 : 1.5)
         }
-        .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
-        .transition(.scale(scale: 0.85).combined(with: .opacity))
+        .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
+        .transition(.scale(scale: 0.86).combined(with: .opacity))
       }
     }
-    .frame(width: 248, height: 248)
-    .clipShape(RoundedRectangle(cornerRadius: 16))
+    .frame(width: size, height: size)
+    .clipShape(RoundedRectangle(cornerRadius: radius))
     .overlay(
-      RoundedRectangle(cornerRadius: 16)
-        .stroke(Color.white.opacity(0.20), lineWidth: 0.5)
+      RoundedRectangle(cornerRadius: radius)
+        .stroke(Color.white.opacity(0.22), lineWidth: 0.5)
     )
     .scaleEffect(isPlaying ? 1.0 : 0.93)
     .shadow(
-      color: .black.opacity(isPlaying ? 0.30 : 0.12),
-      radius: isPlaying ? 30 : 10,
-      y: isPlaying ? 14 : 4
+      color: .black.opacity(isPlaying ? 0.42 : 0.18),
+      radius: isPlaying ? 36 : 12,
+      y: isPlaying ? 18 : 6
     )
     .shadow(
-      color: .black.opacity(isPlaying ? 0.18 : 0.08),
-      radius: 4,
+      color: .black.opacity(isPlaying ? 0.22 : 0.10),
+      radius: 6,
       y: 2
     )
-    .contentShape(RoundedRectangle(cornerRadius: 16))
+    .contentShape(RoundedRectangle(cornerRadius: radius))
     .onHover { hovering in
       withAnimation(.easeOut(duration: 0.16)) {
         hover.lyricCover = hovering

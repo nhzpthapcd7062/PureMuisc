@@ -180,24 +180,39 @@ struct AmbientCoverBackdrop: View {
   var body: some View {
     GeometryReader { geo in
       ZStack {
-        Color(nsColor: .windowBackgroundColor)
+        Color(red: 0.08, green: 0.08, blue: 0.10)
         if let img = loader.cgImage {
           Image(decorative: img, scale: 1.0)
             .resizable()
             .scaledToFill()
             .frame(width: geo.size.width, height: geo.size.height)
-            .scaleEffect(1.4)
-            .saturation(1.55)
-            .blur(radius: 76)
-            .opacity(0.42)
-            .animation(.easeInOut(duration: 0.6), value: url)
+            .scaleEffect(1.55)
+            .offset(x: -geo.size.width * 0.14, y: -geo.size.height * 0.10)
+            .saturation(1.8)
+            .blur(radius: 90)
+            .opacity(0.62)
+
+          Image(decorative: img, scale: 1.0)
+            .resizable()
+            .scaledToFill()
+            .frame(width: geo.size.width, height: geo.size.height)
+            .rotationEffect(.degrees(180))
+            .scaleEffect(1.45)
+            .offset(x: geo.size.width * 0.18, y: geo.size.height * 0.16)
+            .saturation(1.5)
+            .blur(radius: 105)
+            .opacity(0.45)
         }
-        Rectangle()
-          .fill(.ultraThinMaterial)
-          .opacity(0.64)
+        RadialGradient(
+          colors: [Color.black.opacity(0.18), Color.black.opacity(0.56)],
+          center: .center,
+          startRadius: min(geo.size.width, geo.size.height) * 0.15,
+          endRadius: max(geo.size.width, geo.size.height) * 0.82
+        )
       }
       .frame(width: geo.size.width, height: geo.size.height)
       .clipped()
+      .animation(.easeInOut(duration: 0.7), value: url)
     }
     .onAppear { loader.load(url: url) }
     .onChange(of: url) { _, newURL in loader.load(url: newURL) }
