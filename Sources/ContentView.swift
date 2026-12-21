@@ -1669,7 +1669,7 @@ private struct LyricScrollView: View {
           )
         )
         .onChange(of: clock.currentLyricIndex) { _, newIdx in
-          guard newIdx >= 0, hover.lyricId == nil else { return }
+          guard newIdx >= 0 else { return }
           withAnimation(.easeOut(duration: 0.32)) {
             proxy.scrollTo(newIdx, anchor: .center)
           }
