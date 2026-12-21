@@ -53,6 +53,8 @@ final class ContentUIState: ObservableObject {
   @Published var isLoggingIn: Bool = false
   @Published var queueLocateTrigger: Int = 0
   @Published var listLocateTrigger: Int = 0
+  @Published var highlightedSongId: Int? = nil
+  @Published var highlightedQueueSongId: Int? = nil
   @Published var hudIcon: String? = nil
   @Published var hudProgress: Double? = nil
   @Published var hudLabel: String? = nil
@@ -60,6 +62,40 @@ final class ContentUIState: ObservableObject {
   private var qualityHoverTask: Task<Void, Never>?
   private var playModeHoverTask: Task<Void, Never>?
   private var hudDismissTask: Task<Void, Never>?
+  private var listPulseTask: Task<Void, Never>?
+  private var queuePulseTask: Task<Void, Never>?
+
+  func pulseListSong(_ id: Int) {
+    listPulseTask?.cancel()
+    withAnimation(.easeOut(duration: 0.18)) {
+      highlightedSongId = id
+    }
+    listPulseTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 720_000_000)
+      guard !Task.isCancelled else { return }
+      withAnimation(.easeOut(duration: 0.35)) {
+        if self?.highlightedSongId == id {
+          self?.highlightedSongId = nil
+        }
+      }
+    }
+  }
+
+  func pulseQueueSong(_ id: Int) {
+    queuePulseTask?.cancel()
+    withAnimation(.easeOut(duration: 0.18)) {
+      highlightedQueueSongId = id
+    }
+    queuePulseTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: 720_000_000)
+      guard !Task.isCancelled else { return }
+      withAnimation(.easeOut(duration: 0.35)) {
+        if self?.highlightedQueueSongId == id {
+          self?.highlightedQueueSongId = nil
+        }
+      }
+    }
+  }
 
   func showHUD(icon: String, progress: Double? = nil, label: String? = nil) {
     hudDismissTask?.cancel()
@@ -158,6 +194,11 @@ struct ContentView: View {
           .allowsHitTesting(false)
           .transition(.opacity)
           .zIndex(0)
+      } else {
+        ListAmbientWashView(loader: ui.ambientCover, url: engine.currentSong?.coverThumbURL)
+          .ignoresSafeArea()
+          .allowsHitTesting(false)
+          .zIndex(0)
       }
 
       VStack(spacing: 0) {
@@ -251,8 +292,9 @@ struct ContentView: View {
         .background(Color.orange.opacity(0.08))
       }
 
-      if ui.isSearching {
+      if displayedSongs.isEmpty && ui.isSearching {
         ProgressView()
+          .controlSize(.regular)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if displayedSongs.isEmpty {
         emptyState
@@ -264,14 +306,22 @@ struct ContentView: View {
           ui: ui,
           hover: ui.hover
         )
+        .opacity(ui.isSearching ? 0.45 : 1.0)
+        .animation(.easeOut(duration: 0.16), value: ui.isSearching)
       }
     }
   }
 
   private var emptyState: some View {
-    VStack(spacing: 10) {
-      AppIcon(glyph: ui.selectedTab == .search ? .search : .music, size: 34)
-        .foregroundStyle(.secondary.opacity(0.35))
+    VStack(spacing: 12) {
+      ZStack {
+        Circle()
+          .fill(.ultraThinMaterial)
+          .frame(width: 56, height: 56)
+          .overlay(Circle().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+        AppIcon(glyph: ui.selectedTab == .search ? .search : .music, size: 24)
+          .foregroundStyle(.secondary.opacity(0.55))
+      }
       if ui.selectedTab == .favorites && engine.user == nil {
         Button {
           openLoginSheet()
@@ -567,7 +617,11 @@ private struct TopBarView: View {
             .autocorrectionDisabled(true)
             .font(.system(size: 12))
             .onSubmit(onSearch)
-          if !ui.searchText.isEmpty {
+          if ui.isSearching {
+            ProgressView()
+              .controlSize(.mini)
+              .frame(width: 18, height: 18)
+          } else if !ui.searchText.isEmpty {
             Button {
               ui.searchText = ""
             } label: {
@@ -684,6 +738,8 @@ private struct SongListView: View {
                 isPlaying: isCurrent && engine.isPlaying,
                 isLiked: engine.isLiked(song.id),
                 isHovered: hover.songId == song.id,
+                isLikeHovered: hover.control == "row.like.\(song.id)",
+                isHighlighted: ui.highlightedSongId == song.id,
                 showAlbumColumn: showAlbum,
                 albumColumnWidth: albumColW,
                 onPlay: {
@@ -704,6 +760,9 @@ private struct SongListView: View {
                   } else if hover.songId == song.id {
                     hover.songId = nil
                   }
+                },
+                onLikeHoverChange: { hovering in
+                  hover.setControl("row.like.\(song.id)", hovering)
                 }
               )
               .equatable()
@@ -739,6 +798,7 @@ private struct SongListView: View {
             withAnimation(.easeOut(duration: 0.28)) {
               proxy.scrollTo(currentId, anchor: .center)
             }
+            ui.pulseListSong(currentId)
           }
         }
       }
@@ -787,9 +847,9 @@ private struct QueueDrawerView: View {
             }
           } label: {
             AppIcon(glyph: .delete, size: 14)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(hover.control == "queue.clear" ? Color.red.opacity(0.85) : Color.secondary)
               .frame(width: 24, height: 24)
-              .background(hover.control == "queue.clear" ? Color.primary.opacity(0.08) : Color.clear)
+              .background(hover.control == "queue.clear" ? Color.red.opacity(0.12) : Color.clear)
               .clipShape(Circle())
               .contentShape(Circle())
           }
@@ -877,19 +937,21 @@ private struct QueueDrawerView: View {
                   Spacer(minLength: 6)
 
                   if isHovered {
+                    let removeHovered = hover.control == "queue.rm.\(song.id)"
                     Button {
                       withAnimation(.easeOut(duration: 0.2)) {
                         engine.removeFromQueue(song: song)
                       }
                     } label: {
                       AppIcon(glyph: .close, size: 12)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(removeHovered ? Color.red.opacity(0.85) : Color.secondary)
                         .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.08))
+                        .background(removeHovered ? Color.red.opacity(0.12) : Color.primary.opacity(0.08))
                         .clipShape(Circle())
                         .contentShape(Circle())
                     }
                     .buttonStyle(PressScaleButtonStyle())
+                    .onHover { hover.setControl("queue.rm.\(song.id)", $0) }
                     .transition(.opacity)
                   } else {
                     Text(formatTime(song.durationSec))
@@ -903,15 +965,22 @@ private struct QueueDrawerView: View {
                 .background(
                   RoundedRectangle(cornerRadius: 8)
                     .fill(
-                      isCurrent
-                        ? Color.accentColor.opacity(0.11)
-                        : (isHovered ? Color.primary.opacity(0.06) : Color.clear)
+                      ui.highlightedQueueSongId == song.id
+                        ? Color.accentColor.opacity(0.22)
+                        : (isCurrent
+                            ? Color.accentColor.opacity(0.11)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
                     )
                     .transaction { $0.animation = nil }
                 )
                 .overlay(
                   RoundedRectangle(cornerRadius: 8)
-                    .stroke(isCurrent ? Color.accentColor.opacity(0.20) : Color.clear, lineWidth: 0.5)
+                    .stroke(
+                      ui.highlightedQueueSongId == song.id
+                        ? Color.accentColor.opacity(0.55)
+                        : (isCurrent ? Color.accentColor.opacity(0.20) : Color.clear),
+                      lineWidth: ui.highlightedQueueSongId == song.id ? 1 : 0.5
+                    )
                 )
                 .contentShape(Rectangle())
                 .onHover { hovering in
@@ -963,6 +1032,7 @@ private struct QueueDrawerView: View {
               withAnimation(.easeOut(duration: 0.25)) {
                 proxy.scrollTo(currentId, anchor: .center)
               }
+              ui.pulseQueueSong(currentId)
             }
           }
         }
@@ -1023,11 +1093,17 @@ private struct BottomPlayBarView: View {
                   .id(engine.currentSong?.id)
                   .transition(.opacity)
                 if engine.currentSong != nil && hover.bottomCover {
-                  Color.black.opacity(0.42)
-                  Image(systemName: "chevron.up")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .transition(.opacity)
+                  Color.black.opacity(0.28)
+                  ZStack {
+                    Circle()
+                      .fill(.ultraThinMaterial)
+                      .frame(width: 24, height: 24)
+                      .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 0.5))
+                    Image(systemName: "chevron.up")
+                      .font(.system(size: 11, weight: .bold))
+                      .foregroundStyle(.white)
+                  }
+                  .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
               }
               .animation(.easeInOut(duration: 0.22), value: engine.currentSong?.id)
@@ -1037,8 +1113,9 @@ private struct BottomPlayBarView: View {
                 RoundedRectangle(cornerRadius: 8)
                   .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
               )
+              .scaleEffect(engine.currentSong != nil && hover.bottomCover ? 1.04 : 1.0)
               .shadow(
-                color: engine.isPlaying ? Color.black.opacity(0.18) : .clear,
+                color: engine.isPlaying ? Color.black.opacity(0.20) : .clear,
                 radius: 5,
                 y: 2
               )
@@ -1712,11 +1789,14 @@ private struct SongRow: View, Equatable {
   let isPlaying: Bool
   let isLiked: Bool
   let isHovered: Bool
+  let isLikeHovered: Bool
+  let isHighlighted: Bool
   let showAlbumColumn: Bool
   let albumColumnWidth: CGFloat
   let onPlay: () -> Void
   let onToggleLike: () -> Void
   let onHoverChange: (Bool) -> Void
+  let onLikeHoverChange: (Bool) -> Void
 
   static func == (lhs: SongRow, rhs: SongRow) -> Bool {
     lhs.index == rhs.index
@@ -1725,6 +1805,8 @@ private struct SongRow: View, Equatable {
       && lhs.isPlaying == rhs.isPlaying
       && lhs.isLiked == rhs.isLiked
       && lhs.isHovered == rhs.isHovered
+      && lhs.isLikeHovered == rhs.isLikeHovered
+      && lhs.isHighlighted == rhs.isHighlighted
       && lhs.showAlbumColumn == rhs.showAlbumColumn
       && lhs.albumColumnWidth == rhs.albumColumnWidth
   }
@@ -1755,7 +1837,7 @@ private struct SongRow: View, Equatable {
       .overlay(
         RoundedRectangle(cornerRadius: 7)
           .stroke(
-            isCurrent ? Color.accentColor.opacity(0.32) : Color.primary.opacity(0.08),
+            isCurrent ? Color.accentColor.opacity(0.34) : Color.primary.opacity(0.08),
             lineWidth: isCurrent ? 1 : 0.5
           )
       )
@@ -1792,13 +1874,16 @@ private struct SongRow: View, Equatable {
       HStack(spacing: 4) {
         Button(action: onToggleLike) {
           AppIcon(glyph: isLiked ? .heartFill : .heartLine, size: 15.5)
-            .foregroundStyle(isLiked ? .red : .secondary.opacity(0.75))
+            .foregroundStyle(isLiked ? .red : (isLikeHovered ? .primary.opacity(0.85) : .secondary.opacity(0.75)))
             .scaleEffect(isLiked ? 1.0 : 0.92)
             .animation(.spring(response: 0.26, dampingFraction: 0.52), value: isLiked)
-            .frame(width: 28, height: 26)
+            .frame(width: 28, height: 28)
+            .background(isLikeHovered ? Color.primary.opacity(0.08) : Color.clear)
+            .clipShape(Circle())
             .contentShape(Circle())
         }
         .buttonStyle(PressScaleButtonStyle())
+        .onHover(perform: onLikeHoverChange)
         .opacity((isLiked || isHovered) ? 1.0 : 0.0)
         .allowsHitTesting(isLiked || isHovered)
         .transaction { $0.animation = nil }
@@ -1809,20 +1894,46 @@ private struct SongRow: View, Equatable {
           .frame(width: 40, alignment: .trailing)
       }
     }
-    .padding(.horizontal, 10)
+    .padding(.leading, 12)
+    .padding(.trailing, 10)
     .padding(.vertical, 7)
-    .background(
-      RoundedRectangle(cornerRadius: 9)
-        .fill(
-          isCurrent
-            ? Color.accentColor.opacity(0.10)
-            : (isHovered ? Color.primary.opacity(0.055) : Color.clear)
-        )
-        .transaction { $0.animation = nil }
-    )
+    .background {
+      ZStack(alignment: .leading) {
+        if isHighlighted {
+          RoundedRectangle(cornerRadius: 9)
+            .fill(Color.accentColor.opacity(0.22))
+        } else if isCurrent {
+          RoundedRectangle(cornerRadius: 9)
+            .fill(
+              LinearGradient(
+                colors: [Color.accentColor.opacity(0.14), Color.accentColor.opacity(0.05)],
+                startPoint: .leading,
+                endPoint: .trailing
+              )
+            )
+        } else if isHovered {
+          RoundedRectangle(cornerRadius: 9)
+            .fill(Color.primary.opacity(0.055))
+            .transaction { $0.animation = nil }
+        }
+
+        if isCurrent {
+          Capsule()
+            .fill(Color.accentColor)
+            .frame(width: 3, height: 20)
+            .padding(.leading, 3)
+            .shadow(color: Color.accentColor.opacity(0.45), radius: 4)
+        }
+      }
+    }
     .overlay(
       RoundedRectangle(cornerRadius: 9)
-        .stroke(isCurrent ? Color.accentColor.opacity(0.22) : Color.clear, lineWidth: 0.5)
+        .stroke(
+          isHighlighted
+            ? Color.accentColor.opacity(0.55)
+            : (isCurrent ? Color.accentColor.opacity(0.24) : Color.clear),
+          lineWidth: isHighlighted ? 1 : 0.5
+        )
     )
     .contentShape(RoundedRectangle(cornerRadius: 9))
     .onHover(perform: onHoverChange)
@@ -2023,6 +2134,38 @@ private struct ScrollWheelOverlay: NSViewRepresentable {
   }
   func updateNSView(_ nsView: ScrollWheelNSView, context: Context) {
     nsView.onScroll = onScroll
+  }
+}
+
+private struct ListAmbientWashView: View {
+  @ObservedObject var loader: AmbientCoverLoader
+  let url: URL?
+
+  var body: some View {
+    GeometryReader { geo in
+      if let img = loader.cgImage {
+        Image(decorative: img, scale: 1.0)
+          .resizable()
+          .scaledToFill()
+          .frame(width: geo.size.width, height: 220)
+          .scaleEffect(1.35)
+          .saturation(1.45)
+          .blur(radius: 68)
+          .opacity(0.14)
+          .clipped()
+          .mask(
+            LinearGradient(
+              colors: [.black, .black.opacity(0.45), .clear],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+          )
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+          .animation(.easeInOut(duration: 0.65), value: url)
+      }
+    }
+    .onAppear { loader.load(url: url) }
+    .onChange(of: url) { _, newURL in loader.load(url: newURL) }
   }
 }
 
