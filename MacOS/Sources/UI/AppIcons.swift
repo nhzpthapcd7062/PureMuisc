@@ -20,11 +20,6 @@ enum IconGlyph {
   case music
 }
 
-@MainActor
-enum IconFontRegistry {
-  static func registerBundledFonts() {}
-}
-
 /// Pure geometric 1:1 vector icon set aligned with Style B (precision hardware aesthetic).
 /// Every glyph renders strictly inside a square `size × size` bounding box with uniform optical stroke.
 struct AppIcon: View {

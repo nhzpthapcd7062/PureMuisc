@@ -184,7 +184,7 @@ struct ContentView: View {
 
       if let icon = ui.hudIcon {
         ActionHUDView(icon: icon, progress: ui.hudProgress, label: ui.hudLabel)
-          .padding(.bottom, 84)
+          .padding(.bottom, 106)
           .transition(.opacity.combined(with: .scale(scale: 0.90)))
           .zIndex(20)
           .allowsHitTesting(false)
@@ -492,9 +492,10 @@ struct ContentView: View {
           ui.isLoggingIn = true
           ui.loginError = ""
           Task {
-            let ok = await engine.loginWithCookie(trimmedInput)
+            let res = await engine.loginWithCookie(trimmedInput)
+            guard res.isLatest else { return }
             ui.isLoggingIn = false
-            if ok {
+            if res.ok {
               ui.showLoginSheet = false
             } else {
               ui.loginError = "Cookie 无效"
@@ -551,8 +552,10 @@ struct ContentView: View {
     ui.selectedTab = .search
     ui.isSearching = true
     Task {
-      await engine.search(kw)
-      ui.isSearching = false
+      let isLatest = await engine.search(kw)
+      if isLatest {
+        ui.isSearching = false
+      }
     }
   }
 }
@@ -1115,7 +1118,7 @@ private struct BottomPlayBarView: View {
                 }
               }
               .animation(.easeInOut(duration: 0.22), value: engine.currentSong?.id)
-              .frame(width: 44, height: 44)
+              .frame(width: 46, height: 46)
               .clipShape(RoundedRectangle(cornerRadius: 8))
               .overlay(
                 RoundedRectangle(cornerRadius: 8)
@@ -1137,6 +1140,7 @@ private struct BottomPlayBarView: View {
                   .foregroundStyle(.secondary)
                   .lineLimit(1)
               }
+              .frame(width: 156, alignment: .leading)
             }
             .padding(.horizontal, 5)
             .padding(.vertical, 4)
@@ -1161,11 +1165,11 @@ private struct BottomPlayBarView: View {
 
         Spacer()
 
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
           Button { engine.prev() } label: {
             AppIcon(glyph: .prev, size: 20)
               .foregroundStyle(iconTint)
-              .frame(width: 32, height: 32)
+              .frame(width: 34, height: 34)
               .background(hover.control == "bar.prev" ? hoverBg : Color.clear)
               .clipShape(Circle())
           }
@@ -1205,7 +1209,7 @@ private struct BottomPlayBarView: View {
                   .offset(x: active ? 0 : 1)
               }
             }
-            .frame(width: 38, height: 38)
+            .frame(width: 40, height: 40)
           }
           .buttonStyle(PressScaleButtonStyle())
           .onHover { hover.setControl("bar.play", $0) }
@@ -1213,7 +1217,7 @@ private struct BottomPlayBarView: View {
           Button { engine.next() } label: {
             AppIcon(glyph: .next, size: 20)
               .foregroundStyle(iconTint)
-              .frame(width: 32, height: 32)
+              .frame(width: 34, height: 34)
               .background(hover.control == "bar.next" ? hoverBg : Color.clear)
               .clipShape(Circle())
           }
@@ -1227,7 +1231,7 @@ private struct BottomPlayBarView: View {
             Image(systemName: engine.volume == 0 ? "speaker.slash.fill" : (engine.volume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"))
               .font(.system(size: 14.5, weight: .medium))
               .foregroundStyle(iconTint)
-              .frame(width: 30, height: 30)
+              .frame(width: 32, height: 32)
               .background(
                 (hover.control == "bar.vol" || ui.showVolumePopover)
                   ? hoverBg
@@ -1252,7 +1256,7 @@ private struct BottomPlayBarView: View {
           .overlay(alignment: .bottom) {
             if ui.showVolumePopover {
               volumePopover
-                .offset(y: -36)
+                .offset(y: -38)
                 .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
             }
           }
@@ -1288,7 +1292,7 @@ private struct BottomPlayBarView: View {
             .overlay(alignment: .bottom) {
               if ui.showQualityPopover {
                 qualityPopover
-                  .offset(y: -32)
+                  .offset(y: -34)
                   .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
               }
             }
@@ -1299,7 +1303,7 @@ private struct BottomPlayBarView: View {
           } label: {
             AppIcon(glyph: playModeGlyph(engine.playMode), size: 18)
               .foregroundStyle(iconTint)
-              .frame(width: 28, height: 28)
+              .frame(width: 30, height: 30)
               .background(
                 (hover.control == "bar.mode" || ui.showPlayModePopover)
                   ? hoverBg
@@ -1316,7 +1320,7 @@ private struct BottomPlayBarView: View {
           .overlay(alignment: .bottom) {
             if ui.showPlayModePopover {
               playModePopover
-                .offset(y: -32)
+                .offset(y: -34)
                 .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
             }
           }
@@ -1328,7 +1332,7 @@ private struct BottomPlayBarView: View {
             } label: {
               AppIcon(glyph: engine.isLiked(current.id) ? .heartFill : .heartLine, size: 18)
                 .foregroundStyle(engine.isLiked(current.id) ? Color.red : iconTint)
-                .frame(width: 28, height: 28)
+                .frame(width: 30, height: 30)
                 .background(hover.control == "bar.like" ? hoverBg : Color.clear)
                 .clipShape(Circle())
                 .contentShape(Circle())
@@ -1346,7 +1350,7 @@ private struct BottomPlayBarView: View {
                   ? (immersive ? Color.white : Color.accentColor)
                   : iconTint
               )
-              .frame(width: 28, height: 28)
+              .frame(width: 30, height: 30)
               .background(
                 ui.showQueueDrawer
                   ? (immersive ? Color.white.opacity(0.20) : Color.accentColor.opacity(0.14))
@@ -1361,8 +1365,10 @@ private struct BottomPlayBarView: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
       }
-      .padding(.horizontal, immersive ? 20 : 12)
-      .frame(height: 62)
+      .padding(.horizontal, 20)
+      .frame(height: 60)
+      .padding(.top, 2)
+      .padding(.bottom, 12)
     }
     .background {
       if !immersive {
@@ -1624,7 +1630,7 @@ private struct PlaybackProgressBarView: View {
       }
       .font(.system(size: 10, design: .monospaced))
       .foregroundStyle(immersive ? Color.white.opacity(0.58) : Color.secondary.opacity(0.82))
-      .padding(.horizontal, immersive ? 20 : 12)
+      .padding(.horizontal, 20)
       .padding(.top, 2)
     }
   }
@@ -1650,11 +1656,12 @@ private struct LyricScrollView: View {
         .foregroundStyle(.white.opacity(0.28))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else {
-      let edgePad = max(120, viewportHeight * 0.36)
+      let topPad = max(64, viewportHeight * 0.14)
+      let bottomPad = max(140, viewportHeight * 0.38)
       ScrollViewReader { proxy in
         ScrollView(showsIndicators: false) {
           LazyVStack(alignment: .leading, spacing: isWide ? 14 : 10) {
-            Color.clear.frame(height: edgePad)
+            Color.clear.frame(height: topPad)
             ForEach(lyrics) { line in
               let active = line.id == clock.currentLyricIndex
               let hovered = hover.lyricId == line.id
@@ -1754,7 +1761,7 @@ private struct LyricScrollView: View {
               }
               .id(line.id)
             }
-            Color.clear.frame(height: edgePad)
+            Color.clear.frame(height: bottomPad)
           }
           .padding(.horizontal, 8)
           .background(HideScrollbarsAnchor())
@@ -1769,7 +1776,7 @@ private struct LyricScrollView: View {
           LinearGradient(
             stops: [
               .init(color: .clear, location: 0.0),
-              .init(color: .black, location: 0.14),
+              .init(color: .black, location: 0.10),
               .init(color: .black, location: 0.84),
               .init(color: .clear, location: 1.0)
             ],

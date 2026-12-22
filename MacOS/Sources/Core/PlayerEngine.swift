@@ -187,6 +187,10 @@ final class PlayerEngine {
       favoriteSongs = initialSongs
       if queue.isEmpty && !initialSongs.isEmpty {
         queue = initialSongs
+        if let currentId = currentSong?.id,
+           let idx = queue.firstIndex(where: { $0.id == currentId }) {
+          currentIndex = idx
+        }
         onQueueChanged?()
       }
       statusMessage = ""
@@ -219,9 +223,12 @@ final class PlayerEngine {
     let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     do {
-      searchResults = try await NeteaseAPI.shared.searchSongs(keyword: trimmed)
-      statusMessage = searchResults.isEmpty ? "没有找到相关歌曲" : ""
+      let songs = try await NeteaseAPI.shared.searchSongs(keyword: trimmed)
+      guard !Task.isCancelled else { return }
+      searchResults = songs
+      statusMessage = songs.isEmpty ? "没有找到相关歌曲" : ""
     } catch {
+      guard !Task.isCancelled else { return }
       statusMessage = "搜索失败: \(error.localizedDescription)"
     }
   }
@@ -382,14 +389,22 @@ final class PlayerEngine {
     }
   }
 
+  private var isCurrentSongInQueue: Bool {
+    currentIndex >= 0 && currentIndex < queue.count && queue[currentIndex].id == currentSong?.id
+  }
+
   func next(isAutoSkip: Bool = false) {
     guard !queue.isEmpty else { return }
     let nextIdx: Int
     switch playMode {
     case .shuffle:
       if queue.count > 1 {
-        let r = Int.random(in: 0..<(queue.count - 1))
-        nextIdx = (currentIndex >= 0 && r >= currentIndex) ? r + 1 : r
+        if isCurrentSongInQueue {
+          let r = Int.random(in: 0..<(queue.count - 1))
+          nextIdx = r >= currentIndex ? r + 1 : r
+        } else {
+          nextIdx = Int.random(in: 0..<queue.count)
+        }
       } else {
         nextIdx = 0
       }
@@ -420,7 +435,12 @@ final class PlayerEngine {
 
   func prev() {
     guard !queue.isEmpty else { return }
-    let prevIdx = currentIndex <= 0 ? queue.count - 1 : currentIndex - 1
+    let prevIdx: Int
+    if isCurrentSongInQueue {
+      prevIdx = currentIndex <= 0 ? queue.count - 1 : currentIndex - 1
+    } else {
+      prevIdx = (currentIndex >= 0 && currentIndex < queue.count) ? currentIndex : queue.count - 1
+    }
     play(song: queue[prevIdx])
   }
 
@@ -514,7 +534,7 @@ final class PlayerEngine {
     if idx < currentIndex {
       currentIndex -= 1
     } else if idx == currentIndex {
-      currentIndex = min(currentIndex, queue.count - 1)
+      currentIndex = queue.isEmpty ? -1 : idx - 1
     }
     onQueueChanged?()
   }

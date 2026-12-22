@@ -44,18 +44,19 @@ final class PlayerStore: ObservableObject {
 
   private let ipcClient: IPCSocketClient
   private var isApplyingRemote: Bool = false
-  private var pendingLoginContinuation: CheckedContinuation<Bool, Never>?
-  private var pendingSearchContinuation: CheckedContinuation<Void, Never>?
+  private var nextRequestId: UInt64 = 0
+  private var pendingLogin: (id: UInt64, cont: CheckedContinuation<(isLatest: Bool, ok: Bool), Never>)?
+  private var pendingSearch: (id: UInt64, cont: CheckedContinuation<Bool, Never>)?
 
   init(ipc client: IPCSocketClient) {
     self.ipcClient = client
   }
 
   func cancelPendingContinuations() {
-    pendingLoginContinuation?.resume(returning: false)
-    pendingLoginContinuation = nil
-    pendingSearchContinuation?.resume()
-    pendingSearchContinuation = nil
+    pendingLogin?.cont.resume(returning: (false, false))
+    pendingLogin = nil
+    pendingSearch?.cont.resume(returning: false)
+    pendingSearch = nil
   }
 
   func savedCookieText() -> String {
@@ -118,11 +119,14 @@ final class PlayerStore: ObservableObject {
     self.currentIndex = currentIndex
   }
 
-  func applySearchResults(songs: [Song], statusMessage: String) {
+  func applySearchResults(id: UInt64, songs: [Song], statusMessage: String) {
+    if let pending = pendingSearch, pending.id != id { return }
     self.searchResults = songs
     self.statusMessage = statusMessage
-    pendingSearchContinuation?.resume()
-    pendingSearchContinuation = nil
+    if let pending = pendingSearch, pending.id == id {
+      pendingSearch = nil
+      pending.cont.resume(returning: true)
+    }
   }
 
   func applyProgress(currentTime: Double, duration: Double, currentLyricIndex: Int) {
@@ -133,9 +137,10 @@ final class PlayerStore: ObservableObject {
     }
   }
 
-  func completeLogin(ok: Bool) {
-    pendingLoginContinuation?.resume(returning: ok)
-    pendingLoginContinuation = nil
+  func completeLogin(id: UInt64, ok: Bool) {
+    guard let pending = pendingLogin, pending.id == id else { return }
+    pendingLogin = nil
+    pending.cont.resume(returning: (true, ok))
   }
 
   // MARK: - Actions
@@ -174,7 +179,14 @@ final class PlayerStore: ObservableObject {
   }
 
   func removeFromQueue(song: Song) {
-    queue.removeAll { $0.id == song.id }
+    if let idx = queue.firstIndex(where: { $0.id == song.id }) {
+      queue.remove(at: idx)
+      if idx < currentIndex {
+        currentIndex -= 1
+      } else if idx == currentIndex {
+        currentIndex = queue.isEmpty ? -1 : idx - 1
+      }
+    }
     ipcClient.send(.removeFromQueue(songId: song.id))
   }
 
@@ -189,19 +201,24 @@ final class PlayerStore: ObservableObject {
     ipcClient.send(.clearStatus)
   }
 
-  func search(_ keyword: String) async {
-    await withCheckedContinuation { cont in
-      pendingSearchContinuation?.resume()
-      pendingSearchContinuation = cont
-      ipcClient.send(.search(keyword: keyword))
+  @discardableResult
+  func search(_ keyword: String) async -> Bool {
+    nextRequestId &+= 1
+    let id = nextRequestId
+    return await withCheckedContinuation { cont in
+      pendingSearch?.cont.resume(returning: false)
+      pendingSearch = (id, cont)
+      ipcClient.send(.search(id: id, keyword: keyword))
     }
   }
 
-  func loginWithCookie(_ cookie: String) async -> Bool {
-    await withCheckedContinuation { cont in
-      pendingLoginContinuation?.resume(returning: false)
-      pendingLoginContinuation = cont
-      ipcClient.send(.login(cookie: cookie))
+  func loginWithCookie(_ cookie: String) async -> (isLatest: Bool, ok: Bool) {
+    nextRequestId &+= 1
+    let id = nextRequestId
+    return await withCheckedContinuation { cont in
+      pendingLogin?.cont.resume(returning: (false, false))
+      pendingLogin = (id, cont)
+      ipcClient.send(.login(id: id, cookie: cookie))
     }
   }
 

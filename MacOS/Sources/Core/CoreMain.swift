@@ -7,6 +7,8 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
   private var statusBarView: StatusBarPlayerView!
   private let ipcServer = IPCSocketServer()
   private var uiProcess: Process?
+  private var searchTask: Task<Void, Never>?
+  private var loginTask: Task<Void, Never>?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
@@ -158,15 +160,19 @@ final class CoreAppDelegate: NSObject, NSApplicationDelegate {
     case .clearStatus:
       engine.statusMessage = ""
       ipcServer.send(.playback(engine.makePlaybackState()))
-    case .search(let keyword):
-      Task { [weak self] in
+    case .search(let id, let keyword):
+      searchTask?.cancel()
+      searchTask = Task { [weak self] in
         await engine.search(keyword)
-        self?.ipcServer.send(.searchResults(songs: engine.searchResults, statusMessage: engine.statusMessage))
+        guard !Task.isCancelled else { return }
+        self?.ipcServer.send(.searchResults(id: id, songs: engine.searchResults, statusMessage: engine.statusMessage))
       }
-    case .login(let cookie):
-      Task { [weak self] in
+    case .login(let id, let cookie):
+      loginTask?.cancel()
+      loginTask = Task { [weak self] in
         let ok = await engine.loginWithCookie(cookie)
-        self?.ipcServer.send(.loginResult(ok: ok))
+        guard !Task.isCancelled else { return }
+        self?.ipcServer.send(.loginResult(id: id, ok: ok))
       }
     case .logout:
       engine.logout()

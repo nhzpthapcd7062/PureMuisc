@@ -15,7 +15,6 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     UserDefaults.standard.set(false, forKey: "NSAutoFillHeuristicControllerEnabled")
     UserDefaults.standard.set(false, forKey: "NSAutomaticTextCompletionEnabled")
     NSApp.setActivationPolicy(.regular)
-    IconFontRegistry.registerBundledFonts()
     if let appIcon = Bundle.main.image(forResource: NSImage.Name("AppIcon")) {
       NSApp.applicationIconImage = appIcon
     }
@@ -138,10 +137,10 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       store.applyLibrary(user: user, favoriteSongs: favorites, likedIds: likedIds)
     case .queue(let songs, let idx):
       store.applyQueue(songs: songs, currentIndex: idx)
-    case .searchResults(let songs, let status):
-      store.applySearchResults(songs: songs, statusMessage: status)
-    case .loginResult(let ok):
-      store.completeLogin(ok: ok)
+    case .searchResults(let id, let songs, let status):
+      store.applySearchResults(id: id, songs: songs, statusMessage: status)
+    case .loginResult(let id, let ok):
+      store.completeLogin(id: id, ok: ok)
     case .showWindow:
       showMainWindow()
     case .shutdown:
@@ -169,8 +168,9 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     let hosting = NSHostingController(rootView: ContentView(engine: store, ui: uiState))
+    hosting.sizingOptions = []
     let win = PureMusicWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
+      contentRect: NSRect(x: 0, y: 0, width: 960, height: 720),
       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
@@ -224,11 +224,13 @@ final class UIAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     win.isOpaque = false
     win.backgroundColor = .clear
     win.isMovableByWindowBackground = false
-    win.center()
-    win.setFrameAutosaveName("PureMusicMainWindow")
     win.isReleasedWhenClosed = false
     win.delegate = self
+    win.contentMinSize = NSSize(width: 760, height: 520)
     win.contentViewController = hosting
+    win.setContentSize(NSSize(width: 960, height: 720))
+    win.center()
+    win.setFrameAutosaveName("PureMusicMainWindow")
     win.orderFrontRegardless()
     win.makeKeyAndOrderFront(nil)
     NSApp.activate()

@@ -18,13 +18,13 @@ swiftc \
   -framework MediaPlayer \
   -framework Security \
   -framework QuartzCore \
-  "$ROOT/Sources/Models.swift" \
-  "$ROOT/Sources/IPCProtocol.swift" \
-  "$ROOT/Sources/NeteaseCrypto.swift" \
-  "$ROOT/Sources/NeteaseAPI.swift" \
-  "$ROOT/Sources/PlayerEngine.swift" \
-  "$ROOT/Sources/StatusBarPlayerView.swift" \
-  "$ROOT/Sources/CoreMain.swift" \
+  "$ROOT/Sources/Shared/Models.swift" \
+  "$ROOT/Sources/Shared/IPCProtocol.swift" \
+  "$ROOT/Sources/Core/NeteaseCrypto.swift" \
+  "$ROOT/Sources/Core/NeteaseAPI.swift" \
+  "$ROOT/Sources/Core/PlayerEngine.swift" \
+  "$ROOT/Sources/Core/StatusBarPlayerView.swift" \
+  "$ROOT/Sources/Core/CoreMain.swift" \
   -o "$APP/Contents/MacOS/PureMusic"
 
 # 2. 按需拉起的前台 UI 进程（关窗 10 秒后完全退出释放 SwiftUI / Metal 内存）
@@ -34,13 +34,13 @@ swiftc \
   -parse-as-library \
   -framework AppKit \
   -framework SwiftUI \
-  "$ROOT/Sources/Models.swift" \
-  "$ROOT/Sources/AppIcons.swift" \
-  "$ROOT/Sources/ImageCache.swift" \
-  "$ROOT/Sources/IPCProtocol.swift" \
-  "$ROOT/Sources/PlayerStore.swift" \
-  "$ROOT/Sources/ContentView.swift" \
-  "$ROOT/Sources/UIMain.swift" \
+  "$ROOT/Sources/Shared/Models.swift" \
+  "$ROOT/Sources/Shared/IPCProtocol.swift" \
+  "$ROOT/Sources/UI/AppIcons.swift" \
+  "$ROOT/Sources/UI/ImageCache.swift" \
+  "$ROOT/Sources/UI/PlayerStore.swift" \
+  "$ROOT/Sources/UI/ContentView.swift" \
+  "$ROOT/Sources/UI/UIMain.swift" \
   -o "$APP/Contents/MacOS/PureMusicUI"
 
 cp "$RES/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
